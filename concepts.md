@@ -2074,10 +2074,11 @@ It is already **map-driven**: it subscribes to `/map` (`OccupancyGrid`), treats 
 | Parameter | Default | Meaning |
 |---|---|---|
 | `sweep_spacing` | 0.5 m | Distance between scan lines |
-| `robot_radius` | 0.25 m | Clearance from walls |
+| `robot_radius` | 0.55 m | Waypoint clearance from walls: the footprint reaches 0.52 m from `base_link`, so smaller values put waypoints where the robot wedges while turning |
+| `map_topic` | auto | `/map`; with `robot_ns`, whichever of `/<ns>/map` and `/map` arrives first (warns every 10 s while none has) |
 | `start_from_robot` | true | Start nearest waypoint to robot pose |
 | `pose_timeout` | 5.0 s | Longest wait for the robot pose before planning without it |
-| `robot_ns` | `''` | Namespace (multi-robot) |
+| `robot_ns` | `''` | Namespace (multi-robot): pose from `<ns>/base_link` on `/tf`, or from `/<ns>/tf`; goals use the map message's frame |
 
 ```bash
 # Single robot coverage after mapping:

@@ -21,7 +21,7 @@ Parameters
 ──────────
   robots          comma-sep namespace list; '' = auto-discover  (default: '')
   sweep_spacing   metres between scan lines                      (default: 0.5)
-  robot_radius    clearance from walls in metres                 (default: 0.25)
+  robot_radius    clearance from walls in metres                 (default: 0.55, turns on the spot)
   map_topic       OccupancyGrid topic                            (default: /map)
   axis            split axis: 'x' = vertical stripes,
                               'y' = horizontal stripes           (default: 'x')
@@ -173,7 +173,7 @@ class MultiCoverage(Node):
 
         self.declare_parameter('robots',        '')
         self.declare_parameter('sweep_spacing', 0.5)
-        self.declare_parameter('robot_radius',  0.25)
+        self.declare_parameter('robot_radius',  0.55)
         self.declare_parameter('map_topic',     '/map')
         self.declare_parameter('axis',          'x')
 

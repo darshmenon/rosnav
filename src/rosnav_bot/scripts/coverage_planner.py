@@ -2,7 +2,7 @@
 """
 coverage_planner.py — Boustrophedon (lawnmower) coverage path planner.
 
-Waits for a /map (OccupancyGrid), computes a full-coverage sweep over the
+Waits for a map (OccupancyGrid), computes a full-coverage sweep over the
 free space, and sends the resulting waypoint list to Nav2's FollowWaypoints
 action server.
 
@@ -18,10 +18,12 @@ Algorithm
 
 Parameters
 ──────────
-  robot_ns          namespace prefix (default: '')
+  robot_ns          namespace prefix (default: ''). The robot pose is looked up as <ns>/base_link on /tf,
+                    or on /<ns>/tf
   sweep_spacing     metres between scan lines  (default: 0.5)
-  robot_radius      cell-clearance radius in m (default: 0.25)
-  map_topic         (default: /map)
+  robot_radius      waypoint clearance from walls in m (default: 0.55, enough to turn on the spot: the
+                    footprint reaches 0.52 m from base_link)
+  map_topic         (default: /map; with robot_ns: whichever of /<ns>/map and /map arrives first)
   start_from_robot  if true, start at the sweep corner nearest the robot (default: true)
   pose_timeout      seconds to wait for map->base_link before planning without it (default: 5.0)
   action_name       (default: follow_waypoints)
@@ -46,6 +48,7 @@ from action_msgs.msg import GoalStatus
 from geometry_msgs.msg import PoseStamped
 from nav_msgs.msg import OccupancyGrid
 from nav2_msgs.action import FollowWaypoints
+from tf2_msgs.msg import TFMessage
 
 _MAP_QOS = QoSProfile(
     history=HistoryPolicy.KEEP_LAST,
@@ -110,14 +113,35 @@ def reachable_free(free, cell=None):
     return labels == keep
 
 
+ROBOT_RADIUS = 0.55   # footprint [0.45, +-0.25] .. [-0.10, +-0.25] turns within 0.52 m of base_link
+
+
+def map_topics(ns: str, requested: str = '') -> list[str]:
+    """Map topics to listen on: the requested one, else the robot's own and the shared /map."""
+    if requested:
+        return [requested]
+    return [f'/{ns}/map', '/map'] if ns else ['/map']
+
+
+def lookup_pose(sources, map_frame: str):
+    """(x, y) from the first (tf buffer, base frame) pair that knows map_frame -> base, else (None, None)."""
+    for buf, base in sources:
+        try:
+            tf = buf.lookup_transform(map_frame, base, rclpy.time.Time())
+        except Exception:  # noqa: BLE001 - unknown frame / not connected yet
+            continue
+        return tf.transform.translation.x, tf.transform.translation.y
+    return None, None
+
+
 class CoveragePlanner(Node):
     def __init__(self):
         super().__init__('coverage_planner')
 
         self.declare_parameter('robot_ns',         '')
         self.declare_parameter('sweep_spacing',    0.5)
-        self.declare_parameter('robot_radius',     0.25)
-        self.declare_parameter('map_topic',        '/map')
+        self.declare_parameter('robot_radius',     ROBOT_RADIUS)
+        self.declare_parameter('map_topic',        '')
         self.declare_parameter('start_from_robot', True)
         self.declare_parameter('action_name',      'follow_waypoints')
         self.declare_parameter('pose_timeout',     5.0)
@@ -127,7 +151,7 @@ class CoveragePlanner(Node):
         self.declare_parameter('region_y_min', -1e9)
         self.declare_parameter('region_y_max',  1e9)
 
-        ns             = self.get_parameter('robot_ns').value
+        ns             = self.get_parameter('robot_ns').value.strip('/')
         self._spacing  = self.get_parameter('sweep_spacing').value
         self._radius   = self.get_parameter('robot_radius').value
         map_topic      = self.get_parameter('map_topic').value
@@ -147,16 +171,37 @@ class CoveragePlanner(Node):
 
         self._tf_buf = tf2_ros.Buffer()          if HAS_TF else None
         self._tf_lis = tf2_ros.TransformListener(self._tf_buf, self) if HAS_TF else None
+        self._ns = ns
+        self._ns_tf_buf = None
+        if HAS_TF and ns:        # a robot that publishes its own /<ns>/tf
+            self._ns_tf_buf = tf2_ros.Buffer()
+            self.create_subscription(
+                TFMessage, f'/{ns}/tf',
+                lambda m: [self._ns_tf_buf.set_transform(t, 'coverage') for t in m.transforms], 100)
+            self.create_subscription(
+                TFMessage, f'/{ns}/tf_static',
+                lambda m: [self._ns_tf_buf.set_transform_static(t, 'coverage') for t in m.transforms],
+                QoSProfile(depth=100, durability=DurabilityPolicy.TRANSIENT_LOCAL))
 
         self._client = ActionClient(self, FollowWaypoints, f'{pre}/{action_ns}')
 
-        self.create_subscription(OccupancyGrid, map_topic, self._map_cb, _MAP_QOS)
+        self._map_topics = map_topics(ns, map_topic)
+        for topic in self._map_topics:
+            self.create_subscription(OccupancyGrid, topic, self._map_cb, _MAP_QOS)
+        self._no_map_timer = self.create_timer(10.0, self._warn_no_map)
 
         self.get_logger().info(
             f'CoveragePlanner  ns={ns or "/"}  spacing={self._spacing}m  '
-            f'radius={self._radius}m  waiting for map on {map_topic} …')
+            f'radius={self._radius}m  waiting for map on {" or ".join(self._map_topics)} …')
 
     # ── Map callback ──────────────────────────────────────────────────────────
+
+    def _warn_no_map(self):
+        if self._map is not None:
+            self._no_map_timer.cancel()
+            return
+        self.get_logger().warn(
+            f'Still no map on {" or ".join(self._map_topics)}; set map_topic if it is published elsewhere.')
 
     def _map_cb(self, msg: OccupancyGrid):
         if self._map is not None:
@@ -195,7 +240,8 @@ class CoveragePlanner(Node):
 
         now  = self.get_clock().now().to_msg()
         goal = FollowWaypoints.Goal()
-        goal.poses = [_make_pose(x, y, yaw, now, 'map') for x, y, yaw in waypoints]
+        frame = self._map.header.frame_id or 'map'
+        goal.poses = [_make_pose(x, y, yaw, now, frame) for x, y, yaw in waypoints]
 
         self.get_logger().info(f'Sending {len(goal.poses)} poses to FollowWaypoints …')
         future = self._client.send_goal_async(
@@ -295,11 +341,12 @@ class CoveragePlanner(Node):
         return waypoints
 
     def _get_robot_pose(self):
-        try:
-            tf = self._tf_buf.lookup_transform('map', 'base_link', rclpy.time.Time())
-            return tf.transform.translation.x, tf.transform.translation.y
-        except Exception:
-            return None, None
+        sources = [(self._tf_buf, 'base_link')]
+        if self._ns:
+            prefixed = f'{self._ns}/base_link'
+            sources = [(self._tf_buf, prefixed), (self._ns_tf_buf, prefixed),
+                       (self._ns_tf_buf, 'base_link')] + sources
+        return lookup_pose(sources, (self._map.header.frame_id if self._map else '') or 'map')
 
     # ── Action callbacks ──────────────────────────────────────────────────────
 
