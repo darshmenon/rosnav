@@ -411,6 +411,40 @@ def max_speed_patch(data: dict, speed: float) -> list:
     return changed
 
 
+def dwb_footprint_patch(data: dict) -> list:
+    """In-place: make DWB score the whole footprint (ObstacleFootprint) instead of only the centre cell (BaseObstacle)."""
+    changed = []
+
+    def walk(node, path):
+        if not isinstance(node, dict):
+            return
+        critics = node.get('critics')
+        if isinstance(critics, list) and 'BaseObstacle' in critics:
+            critics[critics.index('BaseObstacle')] = 'ObstacleFootprint'
+            node['ObstacleFootprint.scale'] = node.pop('BaseObstacle.scale', 0.02)
+            changed.append('.'.join(path))
+        for k, v in node.items():
+            walk(v, path + [str(k)])
+    walk(data, [])
+    return changed
+
+
+def apply_dwb_footprint(params_path: str) -> str:
+    """File version of dwb_footprint_patch. Returns the (possibly new) params path."""
+    import yaml
+    with open(params_path) as f:
+        data = yaml.safe_load(f)
+    changed = dwb_footprint_patch(data)
+    if not changed:
+        print(f'[nav2_params] dwb_footprint:=true but no DWB BaseObstacle critic in {params_path}')
+        return params_path
+    out_path = params_path.replace('.yaml', '_fp.yaml')
+    with open(out_path, 'w') as f:
+        yaml.safe_dump(data, f)
+    print(f'[nav2_params] dwb_footprint: ObstacleFootprint replaces BaseObstacle in {changed} ({out_path})')
+    return out_path
+
+
 def apply_max_speed(params_path: str, speed: float) -> str:
     """File version of max_speed_patch. Returns the (possibly new) params path."""
     import yaml

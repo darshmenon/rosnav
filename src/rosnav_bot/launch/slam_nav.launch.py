@@ -484,6 +484,8 @@ def _build_runtime_actions(context, pkg_share: str):
     _max_speed = float(LaunchConfiguration('max_speed').perform(context).strip() or 0)
     if _max_speed > 0:
         _params_file = _common.apply_max_speed(_params_file, _max_speed)
+    if _common.truthy(LaunchConfiguration('dwb_footprint').perform(context)):
+        _params_file = _common.apply_dwb_footprint(_params_file)
     if not _common.truthy(LaunchConfiguration('global_scan').perform(context)):
         _params_file = _common.drop_global_scan(_params_file)
     local_scan_cloud = _common.truthy(LaunchConfiguration('local_scan_cloud').perform(context))
@@ -1670,6 +1672,9 @@ def generate_launch_description():
             name='max_speed', default_value='0',
             description='>0 overrides the local controller forward speed caps (m/s). Default configs cap at '
                         '0.15 m/s; the social-nav benchmark uses 0.5 so the robot can cross the room.'),
+        DeclareLaunchArgument(
+            name='dwb_footprint', default_value='false',
+            description='true: DWB checks the whole robot footprint (ObstacleFootprint critic), not just the centre.'),
         DeclareLaunchArgument(
             name='profile', default_value='full', choices=['full', 'lite'],
             description='lite = Raspberry-Pi-class Nav2: caps controller/costmap/planner rates and turns on '

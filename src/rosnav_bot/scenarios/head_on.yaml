@@ -1,0 +1,14 @@
+# Shared scenario file (schema scenario/1). Pass rule is the one crossing_core.Score.result() already applies.
+schema: scenario/1
+name: head_on
+description: One mover walks straight at the robot; the robot drives 5 m to the goal in empty_room.
+world: empty_room
+spawn: {x: -3.0, y: 0.0, yaw: 0.0}
+goal: {x: 5.0, y: 0.0, frame: map, tolerance_m: 0.35}
+trial: {generator: crossing_core.make_trial, kind: head_on, goal_distance: 5.0, robot_speed: 0.3}
+timeout_s: 60
+validity: {start_tolerance_m: 0.4}
+contact: {truth: ground_truth, judged_by: commanded_motion, merge_gap_s: 1.0}
+pass_rule:
+  reach_goal_within_s: 60
+  max_moving_contacts: 0

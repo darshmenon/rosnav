@@ -114,6 +114,13 @@ install(
     scripts/social_force_peds.py
     scripts/social_force_core.py
     scripts/social_metrics.py
+    scripts/crossing_core.py
+    scripts/scenario_schema.py
+    scripts/ttc_critic.py
+    scripts/tool_checks.sh
+    scripts/tool_report.py
+    scripts/crossing_scenario.py
+    scripts/benchmark_crossing.sh
     scripts/social_nav_core.py
     scripts/train_ped_predictor.py
     scripts/pointcloud_to_scan.py
@@ -159,7 +166,7 @@ install(
   DESTINATION lib/${PROJECT_NAME}
 )
 install(
-  DIRECTORY launch urdf config worlds rviz maps bt_editor models meshes
+  DIRECTORY launch urdf config worlds rviz maps bt_editor models meshes scenarios
   DESTINATION share/${PROJECT_NAME}
 )
 if(BUILD_TESTING)
@@ -180,6 +187,12 @@ if(BUILD_TESTING)
   ament_add_pytest_test(test_coverage_start test/test_coverage_start.py)
   ament_add_pytest_test(test_coverage_robot test/test_coverage_robot.py)
   ament_add_pytest_test(test_map_thresholds test/test_map_thresholds.py)
+  ament_add_pytest_test(test_crossing test/test_crossing.py)
+  ament_add_pytest_test(test_scenario_schema test/test_scenario_schema.py)
+  ament_add_pytest_test(test_ttc_critic test/test_ttc_critic.py)
+  ament_add_pytest_test(test_tool_report test/test_tool_report.py)
+  ament_add_pytest_test(test_dynamic_obstacle_predictor test/test_dynamic_obstacle_predictor.py)
+  ament_add_pytest_test(test_dwb_footprint_patch test/test_dwb_footprint_patch.py)
   ament_add_pytest_test(test_mpc_core test/test_mpc_core.py)
   ament_add_pytest_test(test_lqr_core test/test_lqr_core.py)
   ament_add_pytest_test(test_pulse_rates test/test_pulse_rates.py)

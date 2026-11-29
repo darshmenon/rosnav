@@ -1,0 +1,19 @@
+# Shared scenario file (schema scenario/1). Obstacle and expectations are those of overnight/blocked_corridor/blocked.yaml.
+schema: scenario/1
+name: blocked_corridor
+description: A box spanning the room appears ahead of the robot at 5 s and leaves after 15 s; the doctor must notice and recover.
+world: empty_room
+spawn: {x: -3.0, y: 0.0, yaw: 0.0}
+goal: {x: 5.0, y: 0.0, frame: map, tolerance_m: 0.5}
+timeout_s: 90
+contact: {truth: ground_truth, judged_by: commanded_motion, merge_gap_s: 1.0}
+obstacles:
+  - {at: 5, for: 15, kind: block, x: -0.5, y: 0.0, size: 0.4, width: 9.6, name: blocked_corridor}
+pass_rule:
+  reach_goal_within_s: 90
+  doctor:
+    detect_any: [NO_PROGRESS, LOG_NO_PROGRESS, CMD_ZERO, RECOVERY_LOOP, LOG_PLAN_FAILED]
+    within_s: 25
+    clear_within_s: 40
+    forbid: [TF_FREEZE, TF_EDGE_STALE, SCAN_STALE]
+  control_run_flags_none: true

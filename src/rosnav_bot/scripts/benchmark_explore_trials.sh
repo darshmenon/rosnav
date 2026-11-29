@@ -12,6 +12,8 @@
 set -eo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/bench_load_guard.sh"; bench_load_guard
 
+source "$(dirname "${BASH_SOURCE[0]}")/tool_checks.sh"
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 cd "$ROOT"
 # shellcheck disable=SC1091
@@ -91,9 +93,11 @@ run_trial() {
   if ! wait_boot; then
     echo "  FAIL boot"; echo '{"failed":true,"reason":"boot"}' >"$dir/summary.json"; cleanup; return 0
   fi
+  TOOLS_MAX_S=$((DURATION_S + 45)) tool_checks_start "$dir/tools"
   timeout $((DURATION_S + 45)) ros2 run rosnav_bot benchmark.py --ros-args \
       -p mode:=slam -p label:="$tag" -p duration_sec:="$DURATION_S" \
       -p out_dir:="$dir" -p explorable_area_m2:="$EXPLORABLE_AREA_M2" -p use_sim_time:=true >>"$dir/launch.log" 2>&1 || echo "  WARN bench rc!=0"
+  tool_checks_stop | tee -a "$dir/launch.log"
   local rep; rep="$(ls -1 "$dir"/*_slam.json 2>/dev/null | head -1 || true)"
   if [[ -n "$rep" ]]; then cp -f "$rep" "$dir/summary.json"
   else echo '{"failed":true,"reason":"no_report"}' >"$dir/summary.json"; fi

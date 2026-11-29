@@ -3349,3 +3349,30 @@ Sources: [DRA-MPPI](https://arxiv.org/html/2506.21205v2), [C2U-MPPI](https://arx
 **Second formation bug: straggler humps (2026-11-26).** At 12 robots one robot kept driving AWAY from its slot (slot error grew to 14 m, robot left the arena at y=20). Cause: the plan fed to the controller was `plan + start*(1-f) + off*f` with `start = slot - robot`. For a robot far from its slot the original plan (robot -> goal) already carries that lateral gap, so adding the offsets on top produced a hump (reconstructed: path rose from y 7.5 to 12.9, then back to 7.0 at the end) and the robot followed it outward. Fix: the path now starts AT the robot and ends at goal + slot offset, blended over the whole plan (`swarm_ramp` 0 = whole plan; `f = s/L`). For a robot already in its slot that is a straight line in the group heading (rigid translation); for a displaced robot it is a straight line back into the shape. Sim (open floor, 4 formations x 2 seeds, 90 s): 5 robots 100% settle in 32 s, 8 robots 100% in 39 s, **12 robots 100% in 61 s (was 75%, 74-94 s)**, final slot error 0.01-0.02 m everywhere (12 robots was 1.07 m), jerk 0.31-0.35 (was 0.39-0.45), worst transient error 1.8 / 3.9 / 6.8 m for 5 / 8 / 12 robots (was ~14 m). The earlier 'Root cause found' numbers and the PNG/GIF assets predate this fix and are being regenerated.
 
 **Final sim numbers after both fixes (regenerated assets, open floor, 4 formations x 2 seeds, 90 s).** Every N in 3/5/8/12 settles 100% with final slot error 0.01-0.02 m, for both the base config and the shipped one. The shipped config (smoothing + group slowdown) is smoother at 8-12 robots (jerk 0.32 / 0.31 vs 0.35 / 0.34) but slower at 12 (about 50 s vs 37 s to settle, `cohesion_time.png`), so it trades speed for smoothness only for big groups; for 3-5 robots the two are identical. Squeeze through the 3.4 m gap: closest wall point 0.90 m (robot radius 0.30). Robustness (6 robots): final error 0.01 m clean, 0.05 / 0.15 m with 0.1 / 0.3 m neighbour noise, 0.02 / 0.13 m with 0.3 / 1 s delay, 0.02 / 0.08 m with 1 / 2 dropouts; closest gap 0.80 m or more. The Gazebo GIF (`decentral_gz/swarm_5_wedge.gif`, slot error 0.59 m, machine under load 80+) predates the second fix; a clean re-record is pending until the machine is quiet (load < 8, no other gz/ros2 launch, MemAvailable > 3000 MB).
+
+## 50. Crossing / head-on obstacle scenario (2026-11-29)
+
+`scripts/benchmark_crossing.sh [dwb|dwbfp|cv|mppi]` drives a 5 m Nav2 goal in `empty_room` while one round mover
+crosses the path or walks at the robot, one fresh headless sim per trial. The mover's start, side, speed and timing
+come from the seed (`crossing_core.py`). Success means the goal was reached in time with no contact that began while
+the robot was being commanded to move (`/cmd_vel_safe`; a pushed robot is not driving; touches under 1 s apart are one
+contact). The table also counts any contact, trials with no interaction (gap never under 1 m), clearance from the
+footprint and time spent standing still, and each result records how far the true final pose is from the goal (Nav2 can
+report success short of it). Both poses are Gazebo truth. The mover ignores the robot, so stopping alone cannot pass a
+head-on trial.
+
+Arms: `dwb` is the default launch (with the custom `collision_monitor.py`); `dwbfp` adds `dwb_footprint:=true`, which
+makes DWB score the whole footprint (`ObstacleFootprint`) instead of the centre cell; `cv` adds the constant-velocity
+keepout mask; `mppi` switches controller. The Nav2 collision monitor arm is not wired. No comparison results yet.
+
+`scripts/tool_checks.sh` records `nav2_doctor` (and optionally `percept_doctor`) beside each trial from local
+checkouts; `TOOLS=0` turns it off. It never changes a score. Both tools stay silent until `/clock` publishes.
+
+`scripts/scenario_schema.py` validates the shared scenario (`scenarios/*.yaml`) and result formats and converts crossing
+results to them. The drivers do not read the YAML files yet.
+
+**Synthetic avoidance study** (`scripts/ttc_critic.py`, no simulator): a time-to-collision cost and a velocity-shadow
+cost in a small sampling controller, one mover, 10 seeds x 2 trial kinds. Moving contacts / mean time to goal: no
+avoidance 13 / 29.6 s, stop-and-wait 0 / 22.4 s, velocity obstacle 0 / 23.8 s, time-to-collision cost 0 / about 40 s,
+shadow cost 2-5 / about 39 s. Neither cost beats stop-and-wait here. Several movers and narrow spaces are untested, and
+this says nothing about real Nav2 MPPI.
