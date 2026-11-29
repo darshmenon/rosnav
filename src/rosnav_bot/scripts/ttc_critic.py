@@ -87,10 +87,16 @@ class Controller:
         if arm not in ('none', 'shadow', 'ttc', 'stop', 'vo'):
             raise ValueError(arm)
         self.arm, self.goal, self.weight = arm, goal, weight
+        self.half_width = None          # corridor half width in m; None = open room
         self.rng = np.random.default_rng(seed)
         self.nom = np.zeros((STEPS, 2))
         if arm == 'vo':
             self.nom[:, 0] = V_MAX
+
+    def _wall(self, tr):
+        if self.half_width is None:
+            return np.zeros(len(tr), bool)
+        return (np.abs(tr[:, :, 1]) > self.half_width - 0.3).any(axis=1)
 
     def _goal_cost(self, tr):
         end = tr[:, -1]
@@ -99,6 +105,7 @@ class Controller:
     def _reactive(self, state, tracks, tr, u):
         """stop: straight-ahead check, brake while predicted conflict within 2 s. vo: reject conflicting samples."""
         safe = (_gaps(tr, tracks) >= SAFE_GAP).all(axis=1) if tracks else np.ones(len(tr), bool)
+        safe &= ~self._wall(tr)
         if self.arm == 'stop':
             ahead = rollouts(state, np.tile([V_MAX, 0.0], (1, STEPS, 1)))
             k = int(2.0 / DT)
@@ -126,6 +133,7 @@ class Controller:
         if self.arm in ('stop', 'vo'):
             return self._reactive(state, tracks, tr, u)
         cost = 4.0 * np.hypot(end[:, 0] - self.goal[0], end[:, 1] - self.goal[1]) + 1.5 * np.abs(tr[:, :, 1]).mean(axis=1)
+        cost = cost + 1e3 * self._wall(tr)
         if self.arm == 'ttc':
             cost = cost + self.weight * ttc_cost(tr, tracks)
         elif self.arm == 'shadow':

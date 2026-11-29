@@ -45,7 +45,7 @@ EXPLORATION=(test_frontier_explorer.py test_frontier_coordinator_allocation.py t
              test_frontier_detection_accuracy.py test_frontier_env.py test_collab_loop_closure.py test_map_merge_known.py)
 NAVIGATION=(test_mpc_core.py test_nav2_controller_params.py test_multi_robot_profile.py test_fleet_health_progress.py
             test_leader_follower_trail.py test_supervisor_core.py test_launch_undefined_names.py test_coverage_order.py test_coverage_start.py test_coverage_robot.py test_map_thresholds.py
-            test_crossing.py test_scenario_schema.py test_ttc_critic.py test_tool_report.py test_dynamic_obstacle_predictor.py test_dwb_footprint_patch.py)
+            test_crossing.py test_scenario_schema.py test_ttc_critic.py test_ttc_corridor.py test_tool_report.py test_dynamic_obstacle_predictor.py test_dwb_footprint_patch.py)
 TOOLS=(test_nav2_doctor.py test_rosnav_doctor.py test_rosnav_top.py test_pulse_rates.py test_resource_bench.py
        test_nav2_watchdog_pids.py test_scan_to_odom_cloud.py test_map_timelapse.py test_static_checks.py)
 VENDORED=(--ignore="$T/nav2_fault_inject" --ignore="$T/slam_doctor" --ignore="$T/nav_explore_eval")

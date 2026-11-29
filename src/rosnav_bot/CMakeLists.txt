@@ -117,6 +117,7 @@ install(
     scripts/crossing_core.py
     scripts/scenario_schema.py
     scripts/ttc_critic.py
+    scripts/ttc_corridor.py
     scripts/tool_checks.sh
     scripts/tool_report.py
     scripts/crossing_scenario.py
@@ -190,6 +191,7 @@ if(BUILD_TESTING)
   ament_add_pytest_test(test_crossing test/test_crossing.py)
   ament_add_pytest_test(test_scenario_schema test/test_scenario_schema.py)
   ament_add_pytest_test(test_ttc_critic test/test_ttc_critic.py)
+  ament_add_pytest_test(test_ttc_corridor test/test_ttc_corridor.py)
   ament_add_pytest_test(test_tool_report test/test_tool_report.py)
   ament_add_pytest_test(test_dynamic_obstacle_predictor test/test_dynamic_obstacle_predictor.py)
   ament_add_pytest_test(test_dwb_footprint_patch test/test_dwb_footprint_patch.py)
