@@ -870,6 +870,13 @@ ros2 run rosnav_bot rl_policy_node.py --ros-args \
 
 Each works on any Nav2 stack: [nav2_doctor](https://github.com/darshmenon/nav2_doctor) (why isn't my robot moving?) · [nav_explore_eval](https://github.com/darshmenon/nav_explore_eval) (score an exploration run) · [nav2_fault_inject](https://github.com/darshmenon/nav2_fault_inject) (test recovery) · slam_doctor (is my SLAM healthy?) · nav_bench_kit (compare benchmark trials, guard shared-machine runs; local, not published yet). Copies and tests: `src/rosnav_bot/tools/`.
 
+To use the released versions on your own robot, source ROS 2 first, then (in a virtual environment made with `--system-site-packages`):
+
+```bash
+pip install nav2_doctor slam-doctor nav_explore_eval nav2_fault_inject
+nav2_doctor --once 10      # watch 10 s, then name a likely cause
+```
+
 Unit tests (no simulator, ~1 min, same as CI): `src/rosnav_bot/scripts/run_tests.sh`
 
 ---
