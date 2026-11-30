@@ -77,3 +77,27 @@ def test_v_ref_none_matches_config_default():
     a = lqr_core.UnicycleLQR(lqr_core.LQRConfig(dt=DT)).solve((0, 0.1, 0.1), 0.0, 0.0, path)
     b = lqr_core.UnicycleLQR(lqr_core.LQRConfig(dt=DT)).solve((0, 0.1, 0.1), 0.0, 0.0, path, v_ref=None)
     assert a[:2] == b[:2]
+
+
+def _bad_inputs():
+    good = np.c_[np.linspace(0, 4, 40), np.zeros(40)]
+    return [((0.0, 0.0, 0.0), np.empty((0, 2))),                       # empty plan
+            ((0.0, 0.0, 0.0), np.array([[0.0, 0.0], [np.nan, 1.0]])),  # NaN in the plan
+            ((float('nan'), 0.0, 0.0), good),                          # NaN pose
+            ((0.0, float('inf'), 0.0), good)]                          # infinite pose
+
+
+def test_lqr_brakes_instead_of_crashing_or_emitting_nan_on_bad_input():
+    for state, path in _bad_inputs():
+        v, w, info = lqr_core.UnicycleLQR().solve(state, 0.3, 0.2, path)
+        assert math.isfinite(v) and math.isfinite(w)
+        assert info['ok'] is False
+        assert v <= 0.3 and abs(w) <= 0.2          # never speeds up on a bad input
+
+
+def test_mpc_brakes_instead_of_crashing_on_bad_input():
+    mpc_core = sys.modules['mpc_core']
+    for state, path in _bad_inputs():
+        v, w, info = mpc_core.UnicycleMPC().solve(state, 0.3, 0.2, path)
+        assert math.isfinite(v) and math.isfinite(w)
+        assert info['ok'] is False

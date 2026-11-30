@@ -210,6 +210,12 @@ def main():
     ap.add_argument('--paths', default=','.join(PATHS))
     ap.add_argument('--controllers', default=','.join(CONTROLLERS))
     a = ap.parse_args()
+    for names, known, flag in ((a.paths, PATHS, '--paths'), (a.controllers, CONTROLLERS, '--controllers')):
+        unknown = [n for n in names.split(',') if n not in known]
+        if unknown:
+            ap.error(f'{flag}: unknown {unknown}; choose from {sorted(known)}')
+    if a.runs < 1:
+        ap.error('--runs must be >= 1')
     res = {}
     for pn in a.paths.split(','):
         path = PATHS[pn]()

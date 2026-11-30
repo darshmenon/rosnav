@@ -33,3 +33,9 @@ def test_follows_a_corner():
 def test_node_defaults_leave_carrot_off():
     src = open(_p).read()
     assert "declare_parameter('carrot',         0.0)" in src and "declare_parameter('plan_topic',     '')" in src
+
+
+def test_plan_in_another_frame_is_not_used():
+    assert pc.plan_usable('odom', 'odom')
+    assert pc.plan_usable('', 'odom') and pc.plan_usable('map', '')       # unknown -> accept
+    assert not pc.plan_usable('map', 'odom')                              # Nav2's /plan is in map

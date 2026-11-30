@@ -23,7 +23,6 @@ Typical use:
 """
 from __future__ import annotations
 
-import math
 import warnings
 from dataclasses import dataclass
 
@@ -76,6 +75,20 @@ def rollout(x0, v, w, dt):
     return out
 
 
+def bad_input(state, path_xy) -> bool:
+    """True for an empty plan or any non-finite pose/plan coordinate. The solvers brake instead of raising or
+    returning NaN (a NaN Twist would reach the base)."""
+    p = np.asarray(path_xy, float)
+    return p.size == 0 or not (np.all(np.isfinite(np.asarray(state, float))) and np.all(np.isfinite(p)))
+
+
+def brake(v_now, w_now, a_max, alpha_max, dt, why='bad input'):
+    """Slow down at the acceleration limits; never speeds up. Same return shape as a failed solve."""
+    v = float(max(0.0, v_now - a_max * dt)) if np.isfinite(v_now) else 0.0
+    w = float(np.clip(0.0, w_now - alpha_max * dt, w_now + alpha_max * dt)) if np.isfinite(w_now) else 0.0
+    return v, w, {'ok': False, 'why': why}
+
+
 def sample_reference(path_xy: np.ndarray, pos, n: int, step: float):
     """n+1 reference points along the path starting at the path point closest to `pos`, spaced `step`
     metres apart (clamped to the last point). Returns (pts (n+1,2), headings (n+1,))."""
@@ -108,6 +121,8 @@ class UnicycleMPC:
 
     def solve(self, state, v_now, w_now, path_xy, obstacles=None):
         c = self.cfg
+        if bad_input(state, path_xy):
+            return brake(v_now, w_now, c.a_max, c.alpha_max, c.control_dt)
         n, dt = c.horizon, c.dt
         x0 = np.asarray(state, float)
         pts, hd = sample_reference(path_xy, x0[:2], n, c.v_ref * dt)

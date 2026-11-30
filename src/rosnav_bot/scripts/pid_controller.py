@@ -38,6 +38,12 @@ def carrot_point(path, pos, carrot):
     return tuple(path[-1])
 
 
+def plan_usable(plan_frame, odom_frame):
+    """Carrot mode compares plan points with the odom pose, with no TF lookup, so the plan must be in the odom frame
+    (or the odom frame is not known yet, then the plan is accepted)."""
+    return not odom_frame or not plan_frame or plan_frame.lstrip('/') == odom_frame.lstrip('/')
+
+
 class PID:
     """Discrete PID with anti-windup clamping."""
 
@@ -127,6 +133,8 @@ class PIDGoalController(Node):
         self._log_every   = g('log_every_n').value
         self._carrot      = float(g('carrot').value)
         self._plan        = []
+        self._odom_frame  = ''
+        self._warned_frame = False
 
         # ── state ─────────────────────────────────────────────────────────────
         self._pos     = [0.0, 0.0]
@@ -151,9 +159,18 @@ class PIDGoalController(Node):
     # ── callbacks ─────────────────────────────────────────────────────────────
 
     def _plan_cb(self, msg: Path):
+        if not plan_usable(msg.header.frame_id, self._odom_frame):
+            if not self._warned_frame:
+                self._warned_frame = True
+                self.get_logger().warn(
+                    f"carrot: plan is in frame '{msg.header.frame_id}' but odom is '{self._odom_frame}'; "
+                    'no TF lookup here, so the plan is ignored and the node steers at the goal')
+            self._plan = []
+            return
         self._plan = [(p.pose.position.x, p.pose.position.y) for p in msg.poses]
 
     def _odom_cb(self, msg: Odometry):
+        self._odom_frame = msg.header.frame_id
         self._pos[0] = msg.pose.pose.position.x
         self._pos[1] = msg.pose.pose.position.y
         q = msg.pose.pose.orientation

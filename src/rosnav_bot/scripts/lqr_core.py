@@ -21,7 +21,7 @@ import numpy as np
 from scipy.linalg import solve_discrete_are
 
 try:                                    # works both as a script dir import and via importlib in tests
-    from mpc_core import wrap, sample_reference
+    from mpc_core import wrap, sample_reference, bad_input, brake
 except ImportError:                     # pragma: no cover
     import importlib.util
     import os
@@ -31,7 +31,7 @@ except ImportError:                     # pragma: no cover
     _m = importlib.util.module_from_spec(_s)
     sys.modules.setdefault('mpc_core', _m)
     _s.loader.exec_module(_m)
-    wrap, sample_reference = _m.wrap, _m.sample_reference
+    wrap, sample_reference, bad_input, brake = _m.wrap, _m.sample_reference, _m.bad_input, _m.brake
 
 
 @dataclass
@@ -83,6 +83,8 @@ class UnicycleLQR:
     def solve(self, state, v_now, w_now, path_xy, obstacles=None, v_ref=None):
         """v_ref: optional per-call cruise speed (m/s) overriding cfg.v_ref; clamped to [v_min, v_max]."""
         c = self.cfg
+        if bad_input(state, path_xy):
+            return brake(v_now, w_now, c.a_max, c.alpha_max, c.dt)
         v_cruise = c.v_ref if v_ref is None else float(np.clip(v_ref, max(c.v_min, 0.05), c.v_max))
         x, y, th = (float(s) for s in state)
         path_xy = np.asarray(path_xy, float)
