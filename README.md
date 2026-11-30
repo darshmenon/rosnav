@@ -346,6 +346,25 @@ Needs GTK-enabled OpenCV for the viewer windows, see `docker/orb_slam3/params/ro
   </tr>
 </table>
 
+### PID vs LQR vs MPC tracking (offline)
+
+Same three paths, 10 runs each, ideal unicycle, no ROS. `pid_goal` is `pid_controller.py` as shipped (aims at the final goal, so it cuts corners); `pid_carrot` is the same law aimed at a point 0.5 m ahead on the path. All reached the goal in 10/10 runs. The MPC acceleration limit was applied per 0.2 s prediction step to a command that lasts one 0.1 s control period, so it was effectively 2x `a_max`; it now uses the control period for the first command. Full table and method: [`docs/tracker_comparison.md`](docs/tracker_comparison.md), rerun with `src/rosnav_bot/scripts/compare_trackers.py`.
+
+| Path | Controller | XTE mean (m) | XTE max after 3 s (m) | Time to goal (s) | Max dv per step (m/s) | Solve median / p95 (ms) |
+|---|---|---|---|---|---|---|
+| straight | pid_goal | 0.047 | 0.157 | 13.3 | 0.46 | 0.00 / 0.01 |
+| straight | pid_carrot | 0.009 | 0.033 | 20.4 | 0.28 | 0.04 / 0.07 |
+| straight | lqr | 0.016 | 0.039 | 12.2 | 0.10 | 0.25 / 1.64 |
+| straight | mpc | 0.015 | 0.063 | 17.1 | 0.10 | 3.93 / 8.83 |
+| s_curve | pid_goal | 0.401 | 0.852 | 14.1 | 0.09 | 0.01 / 0.01 |
+| s_curve | pid_carrot | 0.032 | 0.056 | 25.6 | 0.30 | 0.05 / 0.12 |
+| s_curve | lqr | 0.025 | 0.062 | 14.0 | 0.10 | 0.24 / 1.53 |
+| s_curve | mpc | 0.018 | 0.072 | 20.1 | 0.10 | 3.95 / 9.05 |
+| tight_turn | pid_goal | 0.539 | 1.243 | 9.4 | 0.23 | 0.01 / 0.01 |
+| tight_turn | pid_carrot | 0.033 | 0.133 | 18.5 | 0.28 | 0.04 / 0.14 |
+| tight_turn | lqr | 0.029 | 0.073 | 10.4 | 0.10 | 0.21 / 1.82 |
+| tight_turn | mpc | 0.027 | 0.063 | 14.4 | 0.10 | 4.53 / 12.92 |
+
 ### Benchmarks
 
 **Controller / localization-filter / SLAM-mode:** `benchmark.py mode:=nav|accuracy|slam` + `mode:=report` compares any of the

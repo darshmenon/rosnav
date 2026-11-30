@@ -71,6 +71,7 @@ class MPCController(Node):
             self.declare_parameter(f.name, getattr(cfg, f.name))
         cfg = MPCConfig(**{f.name: type(getattr(cfg, f.name))(self.get_parameter(f.name).value)
                            for f in dataclasses.fields(cfg)})
+        cfg.control_dt = 1.0 / float(self.get_parameter('rate_hz').value)    # the command is applied for one period
         self._solver_name = str(self.get_parameter('solver').value).strip().lower()
         if self._solver_name == 'lqr':
             from lqr_core import LQRConfig, UnicycleLQR

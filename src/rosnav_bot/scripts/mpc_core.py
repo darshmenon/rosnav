@@ -9,7 +9,7 @@ No ROS in here, so it can be unit-tested and simulated offline. Each call solves
          + r_dv dv_k^2 + r_dw dw_k^2                                        (smoothness)
          + q_term |p_N - ref_N|^2 + q_obs sum hinge(r_soft - d_ki)^2        (terminal, soft clearance)
     s.t. x_{k+1} = x_k + dt (v cos th, v sin th, w)                         (unicycle)
-         v in [v_min, v_max], w in [-w_max, w_max], |dv| <= a_max dt, |dw| <= alpha_max dt
+         v in [v_min, v_max], w in [-w_max, w_max], |dv| <= a_max dt, |dw| <= alpha_max dt between planned steps (first step: control_dt)
          |p_k - o_i(k)| >= r_hard   for the nearest `max_obstacles` points   (hard clearance)
 
 with SciPy SLSQP, warm-started from the previous solution shifted by one step. Obstacles may carry a
@@ -34,7 +34,8 @@ from scipy.optimize import minimize
 @dataclass
 class MPCConfig:
     horizon: int = 12
-    dt: float = 0.2
+    dt: float = 0.2               # prediction step (s)
+    control_dt: float = 0.1       # period the first command is applied for (s); mpc_controller sets 1/rate_hz
     v_max: float = 0.5
     v_min: float = 0.0            # no reversing by default
     w_max: float = 1.5
@@ -213,12 +214,17 @@ class UnicycleMPC:
         A_acc[:n, :n], A_acc[n:2 * n, :n] = -D, D
         A_acc[2 * n:3 * n, n:], A_acc[3 * n:, n:] = -D, D
 
+        # Between planned steps the limit is a_max * dt (the prediction step). The first command is applied for
+        # one control period, not dt, so its change from the current speed is limited by control_dt.
+        lim_v = np.full(n, c.a_max * dt)
+        lim_w = np.full(n, c.alpha_max * dt)
+        lim_v[0], lim_w[0] = c.a_max * c.control_dt, c.alpha_max * c.control_dt
+
         def accel(u):
             v, w = split(u)
             dv = v - np.concatenate(([v_now], v[:-1]))
             dw = w - np.concatenate(([w_now], w[:-1]))
-            return np.concatenate([c.a_max * dt - dv, c.a_max * dt + dv,
-                                   c.alpha_max * dt - dw, c.alpha_max * dt + dw])
+            return np.concatenate([lim_v - dv, lim_v + dv, lim_w - dw, lim_w + dw])
         cons.append({'type': 'ineq', 'fun': accel, 'jac': lambda u: A_acc})
 
         bounds = [(c.v_min, c.v_max)] * n + [(-c.w_max, c.w_max)] * n
@@ -277,7 +283,7 @@ class UnicycleMPC:
             res, ok, u = best, True, best.x
         if not ok:
             # safe fallback: brake along the previous heading plan
-            v_cmd = max(0.0, v_now - c.a_max * dt)
+            v_cmd = max(0.0, v_now - c.a_max * c.control_dt)
             self._u_prev = None
             return v_cmd, 0.0, {'ok': False, 'cost': float(res.fun), 'msg': str(res.message),
                                 'goal_dist': goal_d, 'n_obstacles': len(obs)}

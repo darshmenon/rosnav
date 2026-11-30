@@ -88,8 +88,26 @@ def test_respects_velocity_and_acceleration_limits():
     mpc = mpc_core.UnicycleMPC(cfg)
     v, w, _ = mpc.solve((0.0, 0.0, 0.0), 0.0, 0.0, path, None)
     assert cfg.v_min - 1e-6 <= v <= cfg.v_max + 1e-6
-    assert v <= cfg.a_max * cfg.dt + 1e-3          # first step limited by accel from standstill
+    assert v <= cfg.a_max * cfg.control_dt + 1e-3  # first step limited by accel from standstill
     assert abs(w) <= cfg.w_max + 1e-6
+
+
+def test_command_change_per_control_step_respects_the_acceleration_limit():
+    # a command is applied for one control period (0.1 s), so |dv| <= a_max * 0.1 and |dw| <= alpha_max * 0.1
+    cfg = mpc_core.MPCConfig()
+    path = _line(0, 0, 4, 0)
+    path[:, 1] += 0.4 * np.sin(path[:, 0])         # curved, so w is used as well
+    mpc = mpc_core.UnicycleMPC(cfg)
+    x = np.array([0.0, 0.0, 0.0])
+    v = w = 0.0
+    dvs, dws = [], []
+    for _ in range(60):
+        nv, nw, _ = mpc.solve(x, v, w, path, None)
+        dvs.append(abs(nv - v)); dws.append(abs(nw - w))
+        v, w = nv, nw
+        x = x + DT_SIM * np.array([v * math.cos(x[2]), v * math.sin(x[2]), w])
+    assert max(dvs) <= cfg.a_max * DT_SIM + 1e-3
+    assert max(dws) <= cfg.alpha_max * DT_SIM + 1e-3
 
 
 def test_solve_time_is_realtime_capable():
