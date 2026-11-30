@@ -19,7 +19,23 @@ import math
 import rclpy
 from rclpy.node import Node
 from geometry_msgs.msg import Twist
-from nav_msgs.msg import Odometry
+from nav_msgs.msg import Odometry, Path
+
+
+def carrot_point(path, pos, carrot):
+    """Point `carrot` metres ahead (along the polyline) of the path vertex nearest `pos`; path is a list of (x, y).
+    Clamped to the last vertex. Same rule as compare_trackers.PidGoal(carrot=...)."""
+    if not path:
+        return None
+    i0 = min(range(len(path)), key=lambda i: math.hypot(path[i][0] - pos[0], path[i][1] - pos[1]))
+    left = carrot
+    for i in range(i0, len(path) - 1):
+        seg = math.hypot(path[i + 1][0] - path[i][0], path[i + 1][1] - path[i][1])
+        if seg >= left and seg > 0.0:
+            f = left / seg
+            return (path[i][0] + f * (path[i + 1][0] - path[i][0]), path[i][1] + f * (path[i + 1][1] - path[i][1]))
+        left -= seg
+    return tuple(path[-1])
 
 
 class PID:
@@ -88,6 +104,10 @@ class PIDGoalController(Node):
         self.declare_parameter('odom_topic',     '/odom')
         self.declare_parameter('timer_hz',       20.0)
         self.declare_parameter('log_every_n',    40)   # print every N ticks
+        # optional carrot mode (off by default): steer at the point `carrot` m ahead on `plan_topic` instead of
+        # at the goal; arrival is still judged against goal_x/goal_y
+        self.declare_parameter('carrot',         0.0)
+        self.declare_parameter('plan_topic',     '')
 
         g = self.get_parameter
         self._goal = [g('goal_x').value, g('goal_y').value]
@@ -105,6 +125,8 @@ class PIDGoalController(Node):
         self._max_linear  = g('max_linear').value
         self._align_rad   = math.radians(g('align_threshold_deg').value)
         self._log_every   = g('log_every_n').value
+        self._carrot      = float(g('carrot').value)
+        self._plan        = []
 
         # ── state ─────────────────────────────────────────────────────────────
         self._pos     = [0.0, 0.0]
@@ -117,6 +139,8 @@ class PIDGoalController(Node):
         self._pub = self.create_publisher(Twist, g('cmd_vel_topic').value, 10)
         self.create_subscription(Odometry, g('odom_topic').value,
                                  self._odom_cb, 10)
+        if self._carrot > 0.0 and g('plan_topic').value:
+            self.create_subscription(Path, g('plan_topic').value, self._plan_cb, 1)
         period = 1.0 / g('timer_hz').value
         self.create_timer(period, self._control_loop)
 
@@ -125,6 +149,9 @@ class PIDGoalController(Node):
             f'tol={self._tol}m')
 
     # ── callbacks ─────────────────────────────────────────────────────────────
+
+    def _plan_cb(self, msg: Path):
+        self._plan = [(p.pose.position.x, p.pose.position.y) for p in msg.poses]
 
     def _odom_cb(self, msg: Odometry):
         self._pos[0] = msg.pose.pose.position.x
@@ -160,8 +187,12 @@ class PIDGoalController(Node):
                 f'Goal reached! final pos=({self._pos[0]:.3f},{self._pos[1]:.3f})')
             return
 
-        # heading error in [-π, π]
-        desired_yaw  = math.atan2(dy, dx)
+        # heading error in [-π, π]; carrot mode aims at a point ahead on the plan (falls back to the goal)
+        tx, ty = dx, dy
+        if self._carrot > 0.0 and self._plan:
+            c = carrot_point(self._plan, self._pos, self._carrot)
+            tx, ty = c[0] - self._pos[0], c[1] - self._pos[1]
+        desired_yaw  = math.atan2(ty, tx)
         heading_err  = math.atan2(
             math.sin(desired_yaw - self._yaw),
             math.cos(desired_yaw - self._yaw),

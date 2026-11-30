@@ -58,3 +58,22 @@ def test_respects_velocity_and_accel_limits():
     assert max(vs) <= c.v_max + 1e-9 and min(vs) >= c.v_min - 1e-9
     assert max(abs(w) for w in ws) <= c.w_max + 1e-9
     assert max(abs(np.diff(vs))) <= c.a_max * DT + 1e-9
+
+
+def test_per_call_reference_speed_is_honoured():
+    path = np.c_[np.linspace(0, 20, 400), np.zeros(400)]
+    for want in (0.2, 0.45):
+        lqr = lqr_core.UnicycleLQR(lqr_core.LQRConfig(dt=DT))
+        x = np.array([0.0, 0.0, 0.0])
+        v = w = 0.0
+        for _ in range(60):
+            v, w, _ = lqr.solve(x, v, w, path, v_ref=want)
+            x = x + DT * np.array([v * math.cos(x[2]), v * math.sin(x[2]), w])
+        assert abs(v - want) < 0.1 * want
+
+
+def test_v_ref_none_matches_config_default():
+    path = np.c_[np.linspace(0, 4, 80), np.zeros(80)]
+    a = lqr_core.UnicycleLQR(lqr_core.LQRConfig(dt=DT)).solve((0, 0.1, 0.1), 0.0, 0.0, path)
+    b = lqr_core.UnicycleLQR(lqr_core.LQRConfig(dt=DT)).solve((0, 0.1, 0.1), 0.0, 0.0, path, v_ref=None)
+    assert a[:2] == b[:2]

@@ -80,8 +80,10 @@ class UnicycleLQR:
             self._cache[key] = k
         return k
 
-    def solve(self, state, v_now, w_now, path_xy, obstacles=None):
+    def solve(self, state, v_now, w_now, path_xy, obstacles=None, v_ref=None):
+        """v_ref: optional per-call cruise speed (m/s) overriding cfg.v_ref; clamped to [v_min, v_max]."""
         c = self.cfg
+        v_cruise = c.v_ref if v_ref is None else float(np.clip(v_ref, max(c.v_min, 0.05), c.v_max))
         x, y, th = (float(s) for s in state)
         path_xy = np.asarray(path_xy, float)
         goal_d = float(np.hypot(*(path_xy[-1] - np.array([x, y]))))
@@ -90,13 +92,19 @@ class UnicycleLQR:
         rx, ry, rth = pts[1, 0], pts[1, 1], float(hd[1])
         span = float(np.hypot(*(pts[2] - pts[0]))) or 1e-3
         kappa = float(wrap(hd[2] - hd[0])) / span
-        v_goal = c.v_ref * min(1.0, goal_d / c.slow_dist) if c.slow_dist > 0 else c.v_ref
+        v_goal = v_cruise * min(1.0, goal_d / c.slow_dist) if c.slow_dist > 0 else v_cruise
         vr = max(0.05, v_goal / (1.0 + c.turn_slow * abs(kappa)))
         wr = vr * kappa
         dx, dy = rx - x, ry - y
         e = np.array([math.cos(th) * dx + math.sin(th) * dy,
                       -math.sin(th) * dx + math.cos(th) * dy,
                       float(wrap(rth - th))])
+        # the reference point is a carrot `lookahead` ahead of the nearest path point; that lead is the intended
+        # along-track offset, not an error (counting it made the robot cruise ~0.1 m/s above v_ref)
+        # Fades out over the last `lookahead` metres, where the carrot is clamped to the goal and the goal itself
+        # has to be reached.
+        fade = min(1.0, max(0.0, (goal_d - c.lookahead) / max(c.lookahead, 1e-3)))
+        e[0] -= float(np.hypot(*(pts[1] - pts[0]))) * fade
         du = -self._gain(vr, wr) @ e
         v = vr + float(du[0])
         w = wr + float(du[1])
