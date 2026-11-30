@@ -9,12 +9,6 @@
 [![License](https://img.shields.io/badge/License-Apache%202.0-green)](LICENSE)
 [![Blog](https://img.shields.io/badge/Blog-Medium-black?logo=medium)](https://medium.com/@darshmenon02/mastering-ros-2-navigation-from-slam-mapping-to-autonomous-obstacle-avoidance-7446e4ff049a)
 
-<br/>
-
-<p align="center">
-  <img src="images/decentral_gz/corridor_4.gif" alt="4 robots interchanging through a 1.5 m corridor in Gazebo with Nav2" width="330"/>
-</p>
-
 </div>
 
 ---
@@ -84,6 +78,22 @@ xhost +local:root   # allow container GUI (Gazebo/RViz) to reach the host X serv
 docker compose up --build rosnav
 # inside the container:
 ros2 launch rosnav_bot slam_nav.launch.py world_name:=hospital explore:=true
+```
+
+### Standalone tools
+
+Small tools that work on any Nav2 robot, not only this one.
+
+| Tool | Answers |
+|---|---|
+| [nav2_doctor](https://github.com/darshmenon/nav2_doctor) | Why isn't my robot moving? |
+| [nav2_fault_inject](https://github.com/darshmenon/nav2_fault_inject) | Does my stack recover from faults? |
+| [nav_explore_eval](https://github.com/darshmenon/nav_explore_eval) | How good was that exploration run? |
+
+```bash
+# source ROS 2 first
+pip install nav2_doctor nav2_fault_inject nav_explore_eval
+nav2_doctor --once 10      # watch 10 s, then name a likely cause
 ```
 
 
