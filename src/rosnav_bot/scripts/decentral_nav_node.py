@@ -664,6 +664,7 @@ def main():
             P('seed', 0)
             P('people_topic', '/social_peds/gt')   # '' disables; people become moving neighbours
             P('people_radius', 5.0)
+            P('record_path', '')                  # '' off | JSONL file: every tick's inputs/outputs for tick_replay.py
             P('swarm', '')                        # '' off | line | wedge | diamond | column | circle: leaderless formation
             P('swarm_spacing', 1.5)               # m between slots
             P('swarm_ramp', 0.0)                  # m along the plan over which the slot offset blends in (0 = the whole plan)
@@ -692,6 +693,10 @@ def main():
             self.goal_xy_tol, self.goal_yaw_tol = 0.12, 0.12
             self.last_reason = 'startup'
             self.hyst = HeadingHysteresis()
+            self.rec = None
+            if str(g('record_path')):
+                from tick_replay import TickRecorder
+                self.rec = TickRecorder(str(g('record_path')), self.ctrl, self.ns, int(g('seed')))
             self.last_why = ''
             self.neigh_goal = {}                  # name -> last point of that robot's own plan
             self.last_info = None
@@ -870,6 +875,7 @@ def main():
                 msg.angular.z = float(self.w)
                 self.pub.publish(msg)
                 return
+            v_prev, w_prev = self.v, self.w
             self.v, self.w = track_unicycle((vx, vy), me[2], self.v, self.w, self.vmax, self.wmax,
                                             dt=1.0 / float(self.get_parameter('rate_hz').value))
             self.last_reason = info['reason']
@@ -878,6 +884,9 @@ def main():
             msg = self.Twist()
             msg.linear.x, msg.angular.z = float(self.v), float(self.w)
             self.pub.publish(msg)
+            if self.rec is not None:
+                self.rec.write(self.now(), pos, vel, plan, self.scan_points(), arrived, ids, vmax, self.lookahead,
+                               me[2], v_prev, w_prev, (vx, vy), self.v, self.w, gd, why, info['reason'])
 
         def status(self):
             g = getattr(self, 'last_info', None)
