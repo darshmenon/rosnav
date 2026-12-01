@@ -1524,15 +1524,6 @@ class FrontierExplorer(Node):
                 f'Waiting for TF {self._goal_frame} -> {self._base_frame}')
             return None
 
-    def _robot_yaw(self):
-        """Yaw of base_link in the goal frame, or None if TF is unavailable."""
-        try:
-            q = self._tf_buffer.lookup_transform(
-                self._goal_frame, self._base_frame, rclpy.time.Time()).transform.rotation
-            return math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
-        except Exception:
-            return None
-
     def _map_odom_pose(self):
         try:
             tf = self._tf_buffer.lookup_transform(self._goal_frame, 'odom', rclpy.time.Time())

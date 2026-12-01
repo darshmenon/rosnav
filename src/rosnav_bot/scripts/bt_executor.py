@@ -252,7 +252,6 @@ def cmd_patrol(args):
     wp_idx     = 0
 
     def _send_next():
-        nonlocal wp_idx
         x, y, yaw = waypoints[wp_idx]
         goal_msg = NavigateToPose.Goal()
         goal_msg.pose = _make_pose_stamped(x, y, yaw, node.get_clock().now().to_msg())

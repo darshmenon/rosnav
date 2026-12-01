@@ -101,3 +101,11 @@ def test_mpc_brakes_instead_of_crashing_on_bad_input():
         v, w, info = mpc_core.UnicycleMPC().solve(state, 0.3, 0.2, path)
         assert math.isfinite(v) and math.isfinite(w)
         assert info['ok'] is False
+
+
+def test_lqr_stops_when_it_is_on_the_goal():
+    path = np.array([[0.0, 0.0], [0.0, 0.0]])
+    v, w, info = lqr_core.UnicycleLQR().solve((0.0, 0.0, 0.0), 0.0, 0.0, path)
+    assert info['ok'] and v == 0.0           # used to creep at the 0.05 m/s floor forever
+    v, _, _ = lqr_core.UnicycleLQR().solve((0.0, 0.0, 0.0), 0.3, 0.0, path)
+    assert 0.0 <= v < 0.3                    # decelerates at the limit, no jump

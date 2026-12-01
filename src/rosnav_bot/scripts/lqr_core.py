@@ -50,6 +50,7 @@ class LQRConfig:
     r_v: float = 1.0
     r_w: float = 0.5
     slow_dist: float = 0.8           # ramp v_ref down inside this distance of the goal
+    stop_dist: float = 0.03          # closer to the goal than this: stop (the 0.05 m/s floor would creep forever)
     turn_slow: float = 1.0           # v_ref scaled by 1/(1 + turn_slow*|kappa|)
 
 
@@ -89,6 +90,10 @@ class UnicycleLQR:
         x, y, th = (float(s) for s in state)
         path_xy = np.asarray(path_xy, float)
         goal_d = float(np.hypot(*(path_xy[-1] - np.array([x, y]))))
+        if goal_d < c.stop_dist:
+            v = float(max(0.0, v_now - c.a_max * c.dt))
+            w = float(np.clip(0.0, w_now - c.alpha_max * c.dt, w_now + c.alpha_max * c.dt))
+            return v, w, {'ok': True, 'cost': 0.0, 'goal_dist': goal_d, 'cross_err': 0.0, 'yaw_err': 0.0, 'kappa': 0.0}
         pts, hd = sample_reference(path_xy, (x, y), 2, max(c.lookahead, 1e-3))
         # reference = point `lookahead` ahead; curvature from the heading change over that span
         rx, ry, rth = pts[1, 0], pts[1, 1], float(hd[1])
