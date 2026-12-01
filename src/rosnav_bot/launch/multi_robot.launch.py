@@ -758,6 +758,7 @@ def _build_all(context, pkg_share: str):
     decentral_ctrl = LaunchConfiguration('decentral_ctrl').perform(context).strip().lower()
     decentral_swarm = LaunchConfiguration('decentral_swarm').perform(context).strip().lower()
     decentral_swarm_leader = LaunchConfiguration('decentral_swarm_leader').perform(context).strip().lower() in ('1', 'true', 'yes')
+    decentral_record_dir = LaunchConfiguration('decentral_record_dir').perform(context).strip()
     lidar_type = LaunchConfiguration('lidar_type').perform(context).strip().lower()
     if lidar_type == '3d' and drive_type != 'diff':
         print(f'[multi_robot] lidar_type=3d only supported for drive_type:=diff '
@@ -1166,7 +1167,8 @@ def _build_all(context, pkg_share: str):
                 Node(package='rosnav_bot', executable='decentral_nav_node.py', name='decentral_nav',
                      namespace=ns, output='screen',
                      parameters=[{'use_sim_time': True, 'ctrl': decentral_ctrl, 'neighbors': others,
-                                   'swarm': decentral_swarm, 'swarm_leader': decentral_swarm_leader}],
+                                   'swarm': decentral_swarm, 'swarm_leader': decentral_swarm_leader,
+                                  'record_path': (f'{decentral_record_dir}/{ns}_ticks.jsonl' if decentral_record_dir else '')}],
                      remappings=[('tf', '/tf'), ('tf_static', '/tf_static')])]
         nav2 = IncludeLaunchDescription(
             PythonLaunchDescriptionSource(
@@ -1668,6 +1670,10 @@ def generate_launch_description():
             'decentral_ctrl', default_value='vo',
             description='controller:=decentral only: "vo" (sampled velocity obstacle), "mppi_prior" '
                         'or "orca" (true ORCA half-planes + LP) (scripts/decentral_nav_node.py).'),
+        DeclareLaunchArgument(
+            'decentral_record_dir', default_value='',
+            description='controller:=decentral only: directory for <ns>_ticks.jsonl per-tick logs (scripts/tick_replay.py '
+                        'replays them offline). Empty = off.'),
         DeclareLaunchArgument(
             'decentral_swarm_leader', default_value='false',
             description='decentral_swarm only: true = dynamic leader (the robot closest to the goal, re-elected '

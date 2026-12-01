@@ -144,6 +144,7 @@ install(
     scripts/rosnav_top.py
     scripts/mpc_controller.py
     scripts/decentral_nav_node.py
+    scripts/tick_replay.py
     scripts/decentral_nav_sim.py
     scripts/tf_relay.py
     scripts/scan_to_odom_cloud.py
