@@ -43,9 +43,9 @@ class LQRConfig:
     a_max: float = 1.0
     alpha_max: float = 3.0
     v_ref: float = 0.35
-    lookahead: float = 0.25          # reference point this far ahead along the path (m)
+    lookahead: float = 0.15          # reference point this far ahead along the path (m)
     q_along: float = 1.0
-    q_cross: float = 6.0
+    q_cross: float = 20.0
     q_yaw: float = 2.0
     r_v: float = 1.0
     r_w: float = 0.5
