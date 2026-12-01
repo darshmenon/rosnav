@@ -3178,7 +3178,7 @@ include `navfn:rotation_shim` and `navfn:graceful`.
 `scripts/eval_rl_policy.py` runs seeded start/goal/obstacle episodes on `ScanNavEnv` (maze map, goals <= 3 m, 100 episodes) for the
 trained PPO policy, a go-to-goal P-controller and LQR tracking the straight start->goal line. PPO trained 200k steps with
 `--goal-max-dist 3.0` (`runs/rl/ppo_maze`, gitignored): success 99%, 24% of episodes had a collision (blocked step), mean 130 steps;
-P-controller 84% / 16% / 55 steps; LQR 84% / 17% / 64 steps (re-measured 2026-12-01; the earlier 46 steps came from an LQR that ran above its `v_ref`). The earlier unrestricted-goal model (`ppo_scan_nav_maze2`) got 5%. So PPO reaches the goal more reliably but 2-2.4x slower. Kinematic env
+P-controller 84% / 16% / 55 steps; LQR 84% / 17% / 64 steps (re-measured 2026-12-01 with `v_ref` 0.35; the default is now 0.42 and this eval was not re-run; the earlier 46 steps came from an LQR that ran above its `v_ref`). The earlier unrestricted-goal model (`ppo_scan_nav_maze2`) got 5%. So PPO reaches the goal more reliably but 2-2.4x slower. Kinematic env
 only (no Gazebo, no dynamics, static stamped obstacles) - not evidence it works on the robot.
 
 ### MPC analytic gradients (2026-11-15)

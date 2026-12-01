@@ -348,22 +348,22 @@ Needs GTK-enabled OpenCV for the viewer windows, see `docker/orb_slam3/params/ro
 
 ### PID vs LQR vs MPC tracking (offline)
 
-Same three paths, 10 runs each, ideal unicycle, no ROS. `pid_goal` is `pid_controller.py` as shipped (aims at the final goal, so it cuts corners); `pid_carrot` is the same law aimed at a point 0.5 m ahead on the path. All reached the goal in 10/10 runs. The earlier LQR ran above its `v_ref` (it counted its lookahead lead as error, so it looked fastest); it now cruises at `v_ref`, and with `q_cross` 20 / lookahead 0.15 (tuned on seeds 10-19, scored on 0-9) tracks curves close to MPC (0.023 vs 0.018 m mean error on the S-curve, 0.023 vs 0.027 m on the tight turn), about 8-10% slower to the goal than before the tuning. The MPC acceleration limit was applied per 0.2 s prediction step to a command that lasts one 0.1 s control period, so it was effectively 2x `a_max`; it now uses the control period for the first command. Full table and method: [`docs/tracker_comparison.md`](docs/tracker_comparison.md), rerun with `src/rosnav_bot/scripts/compare_trackers.py`.
+Same three paths, 10 runs each, ideal unicycle, no ROS. `pid_goal` is `pid_controller.py` as shipped (aims at the final goal, so it cuts corners); `pid_carrot` is the same law aimed at a point 0.5 m ahead on the path. All reached the goal in 10/10 runs. The earlier LQR ran above its `v_ref` (it counted its lookahead lead as error, so it looked fastest); it now cruises at `v_ref`, and with `q_cross` 20 / lookahead 0.15 / `v_ref` 0.42 (tuned on seeds 10-19, scored on 0-9) it tracks curves close to MPC (0.022 vs 0.018 m mean error on the S-curve, 0.023 vs 0.027 m on the tight turn) at MPC-like speed (20.5 vs 20.1 s, 14.0 vs 14.4 s). Ideal unicycle only: no noise or actuator lag, so a real robot may need a lower `v_ref`. The MPC acceleration limit was applied per 0.2 s prediction step to a command that lasts one 0.1 s control period, so it was effectively 2x `a_max`; it now uses the control period for the first command. Full table and method: [`docs/tracker_comparison.md`](docs/tracker_comparison.md), rerun with `src/rosnav_bot/scripts/compare_trackers.py`.
 
 | Path | Controller | XTE mean (m) | XTE max after 3 s (m) | Time to goal (s) | Max dv per step (m/s) | Solve median / p95 (ms) |
 |---|---|---|---|---|---|---|
-| straight | pid_goal | 0.047 | 0.157 | 13.3 | 0.46 | 0.00 / 0.01 |
-| straight | pid_carrot | 0.009 | 0.033 | 20.4 | 0.28 | 0.04 / 0.08 |
-| straight | lqr | 0.010 | 0.030 | 18.1 | 0.10 | 0.18 / 1.03 |
-| straight | mpc | 0.015 | 0.063 | 17.1 | 0.10 | 4.34 / 9.06 |
-| s_curve | pid_goal | 0.401 | 0.852 | 14.1 | 0.09 | 0.01 / 0.01 |
-| s_curve | pid_carrot | 0.032 | 0.056 | 25.6 | 0.30 | 0.04 / 0.09 |
-| s_curve | lqr | 0.023 | 0.045 | 24.1 | 0.10 | 0.17 / 1.08 |
-| s_curve | mpc | 0.018 | 0.072 | 20.1 | 0.10 | 4.32 / 12.84 |
-| tight_turn | pid_goal | 0.539 | 1.243 | 9.4 | 0.23 | 0.01 / 0.02 |
-| tight_turn | pid_carrot | 0.033 | 0.133 | 18.5 | 0.28 | 0.04 / 0.12 |
-| tight_turn | lqr | 0.023 | 0.067 | 16.6 | 0.10 | 0.19 / 1.27 |
-| tight_turn | mpc | 0.027 | 0.063 | 14.4 | 0.10 | 4.66 / 15.71 |
+| straight | pid_goal | 0.047 | 0.157 | 13.3 | 0.46 | 0.01 / 0.01 |
+| straight | pid_carrot | 0.009 | 0.033 | 20.4 | 0.28 | 0.03 / 0.06 |
+| straight | lqr | 0.010 | 0.022 | 15.2 | 0.10 | 0.21 / 1.29 |
+| straight | mpc | 0.015 | 0.063 | 17.1 | 0.10 | 2.79 / 4.88 |
+| s_curve | pid_goal | 0.401 | 0.852 | 14.1 | 0.09 | 0.00 / 0.00 |
+| s_curve | pid_carrot | 0.032 | 0.056 | 25.6 | 0.30 | 0.03 / 0.04 |
+| s_curve | lqr | 0.022 | 0.040 | 20.5 | 0.10 | 0.18 / 1.14 |
+| s_curve | mpc | 0.018 | 0.072 | 20.1 | 0.10 | 3.37 / 5.84 |
+| tight_turn | pid_goal | 0.539 | 1.243 | 9.4 | 0.23 | 0.00 / 0.01 |
+| tight_turn | pid_carrot | 0.033 | 0.133 | 18.5 | 0.28 | 0.02 / 0.03 |
+| tight_turn | lqr | 0.023 | 0.067 | 14.0 | 0.10 | 0.14 / 0.84 |
+| tight_turn | mpc | 0.027 | 0.063 | 14.4 | 0.10 | 2.90 / 4.66 |
 
 ### Benchmarks
 
