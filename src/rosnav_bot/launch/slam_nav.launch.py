@@ -604,6 +604,14 @@ def _build_runtime_actions(context, pkg_share: str):
                         'Mem/NotLinkedNodesKept': 'false',
                         'Mem/STMSize': '30',
                         'Grid/Sensor': '0',             # occupancy grid from the lidar cloud, not depth
+                        # Ground removal by height, not by normals. The 16-channel lidar's ground
+                        # returns are a few sparse rings (0.25 m mount, +/-10 deg: first ring at
+                        # ~1.4 m); normal-based segmentation (the default) cannot tell a ring arc
+                        # from a low obstacle, and ~7% of wall cells in a maze run were ghost arcs
+                        # 0.5-3 m from any real wall. The same two values the depth-camera branch
+                        # in _common.py uses.
+                        'Grid/NormalsSegmentation': 'false',
+                        'Grid/MaxGroundHeight': '0.08',
                         # RTAB-Map still projects a 2D nav_msgs/OccupancyGrid onto /map for
                         # Nav2 either way; Grid/3D only switches whether it *also* assembles
                         # the full 3D voxel grid that /octomap_binary and /octomap_full are
