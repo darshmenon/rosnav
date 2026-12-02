@@ -270,7 +270,7 @@ Own `RiskPlanner` (not Nav2's controller) with learned, conformal-uncertain pede
 
 #### Benchmark and adversarial crowds
 
-Reactive vs predictive vs risk planners, 15 seeds, 4–24 pedestrians: the risk planner collides least, but reaches no goal at 16 or 24 pedestrians within 25 s. Run `python3 src/rosnav_bot/scripts/social_nav_adversary.py --bench` (tables in `images/social_nav_adversary/`, details in [concepts.md](concepts.md)).
+Reactive vs predictive vs risk planners, 15 seeds, 4–24 pedestrians: the risk planner collides least, but reaches no goal at 16 or 24 pedestrians within 25 s; given 60 s it reaches the goal in 83% of 30 fresh seeds at 24 pedestrians (23% collide), so the 25 s limit, not a frozen planner, was the cause. Run `python3 src/rosnav_bot/scripts/social_nav_adversary.py --bench` (tables in `images/social_nav_adversary/`, details in [concepts.md](concepts.md)).
 
 ### Decentralized: every robot, its own goal
 
