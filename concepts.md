@@ -249,6 +249,8 @@ Requires `lidar_type:=3d`. ICP on `/points`; RGB (no depth) for bag-of-words loo
 closure only. Always projects 2D `/map` for Nav2; `octomap:=true` also fills
 `/octomap_binary` / `/octomap_full`.
 
+Ground is removed by height (`Grid/NormalsSegmentation=false`, `Grid/MaxGroundHeight=0.08`): in the maze, 600 s run, 3026 wall cells, 100% within 10 cm of the true wall (was 86%, 277 ghost cells >0.5 m from any wall, now 0). One run, one world.
+
 ```bash
 ros2 launch rosnav_bot slam_nav.launch.py lidar_type:=3d slam_algo:=3d explore:=true
 ros2 launch rosnav_bot slam_nav.launch.py lidar_type:=3d slam_algo:=3d octomap:=true
