@@ -1,6 +1,7 @@
 """Dual-EKF + navsat_transform GPS localization (robot_localization).
 
-NOT wired into slam_nav.launch.py yet and NOT run in a sim — static checks only.
+NOT wired into slam_nav.launch.py, and there is no lat/lon goal path (Nav2 goals stay in the map frame).
+Run once in the outdoor sim (open-loop square, sim GPS 0.5 m noise): see concepts.md, localization comparison table.
 
 Graph (per the robot_localization docs):
   /odom + /imu            -> ekf_filter_node_odom -> /odometry/filtered, odom->base_link
