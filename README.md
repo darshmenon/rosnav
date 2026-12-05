@@ -13,6 +13,24 @@
 
 ---
 
+**One launch command gives you a robot that maps and navigates a Gazebo world on its own.** rosnav is a ROS 2 navigation stack built on Nav2. You choose the parts:
+
+- **SLAM:** SLAM Toolbox, RTAB-Map, ORB-SLAM3 or Cartographer
+- **Controller:** DWB, MPPI or Regulated Pure Pursuit
+- **Odometry filter:** EKF or UKF
+- **Robot:** diff-drive, mecanum or Ackermann, alone or as a fleet with frontier exploration, Hungarian goal allocation and map merging
+
+```bash
+ros2 launch rosnav_bot slam_nav.launch.py world_name:=hospital explore:=true   # one robot
+ros2 launch rosnav_bot multi_robot.launch.py robot_count:=3                    # a fleet
+```
+
+Install steps are in [1. Install](#1-install).
+
+What sets it apart is how it is checked. Results are scored against simulator ground truth, failures stay in the write-up, and every number says what it does not show. Benchmarks and the failures behind them are in [concepts.md](concepts.md).
+
+---
+
 <details open>
 <summary><h2>Contents</h2></summary>
 
@@ -80,22 +98,7 @@ docker compose up --build rosnav
 ros2 launch rosnav_bot slam_nav.launch.py world_name:=hospital explore:=true
 ```
 
-### Standalone tools
-
-Small tools that work on any Nav2 robot, not only this one.
-
-| Tool | Answers |
-|---|---|
-| [nav2_doctor](https://github.com/darshmenon/nav2_doctor) | Why isn't my robot moving? |
-| [nav2_fault_inject](https://github.com/darshmenon/nav2_fault_inject) | Does my stack recover from faults? |
-| [nav_explore_eval](https://github.com/darshmenon/nav_explore_eval) | How good was that exploration run? |
-
-```bash
-# source ROS 2 first
-pip install nav2_doctor nav2_fault_inject nav_explore_eval
-nav2_doctor --once 10      # watch 10 s, then name a likely cause
-```
-
+Tools that work on any Nav2 robot (nav2_doctor, nav_explore_eval, nav2_fault_inject): see [Standalone tools](#standalone-tools).
 
 ---
 
@@ -126,9 +129,7 @@ Or let the robot explore alone: add `explore:=true` to the launch above.
 
 **Frontier exploration:** with `explore:=true` the robot drives to the edge between mapped and unknown space (a *frontier*), maps what it finds, and repeats until none are left. Three worlds mapped, 30 s per frame:
 
-**Multi-robot allocation (offline, synthetic):** with the coordinator's own `utility` scorer on random scenarios, `allocation:=hungarian` cut assigned travel distance by 3.8% to 36.8% against greedy for about the same frontier size, with no duplicate goals. Not a robot run ([details](concepts.md#hungarian-vs-greedy-offline-benchmark-2026-11-23)).
-
-`ros2 launch rosnav_bot slam_nav.launch.py world_name:=hospital explore:=true controller:=rpp explorer:=frontier`
+`ros2 launch rosnav_bot slam_nav.launch.py world_name:=hospital explore:=true`
 
 | Hospital | House | Simple rooms |
 |:---:|:---:|:---:|
@@ -137,23 +138,18 @@ Or let the robot explore alone: add `explore:=true` to the launch above.
 
 Ready-made maps: `src/rosnav_bot/maps/map_{cafe,hospital,house,simple_rooms}.yaml` (+ [RTAB-Map 3D views](#rtab-map-visual-slam-rgb-d-cafe)) — skip exploring and [navigate on them directly](#c--navigate-on-the-saved-map).
 
-Exploration backend defaults to `builtin` (best result in the 2026-10-11 cafe test — see
-`concepts.md` §9 for the earlier comparison). Switch it with `explorer:=`:
+Pick a backend with `explorer:=` (comparison in [concepts.md §9](concepts.md#9-frontier-exploration)):
 
-```bash
-ros2 launch rosnav_bot slam_nav.launch.py world_name:=hospital explore:=true explorer:=builtin
-# explorer:=builtin (default) | explore_lite | frontier | rrt
-```
+| `explorer:=` | What it is |
+|---|---|
+| `builtin` (default) | Our own pipeline: reachability filter, clustering, safe goal placement, utility scoring. Best in the cafe test (~50k cells). |
+| `explore_lite` | m-explore-ros2. Finishes cleanly on some worlds, gave up early in the cafe. |
+| `frontier` | frontier_exploration_ros2 (MRTSP). |
+| `rrt` | rrt_explore, sampling-based. |
 
-How `explorer:=builtin` picks a goal, step by step: [frontier exploration pipeline](concepts.md#9-frontier-exploration)
-(frontier mask → reachability filter → clustering → safe goal placement → utility scoring).
+`builtin` extras: `exploration_boundary:="x1,y1,..."` (confine to a polygon), `resume_session:=true` (continue from the last checkpoint), `info_gain_mode:=fov` (sensor-cone info gain). Details in concepts.md §9.
 
-`explorer:=builtin` extras (`concepts.md` §9 for details):
-- `exploration_boundary:="x1,y1,x2,y2,..."` — confine frontiers to a map-frame polygon
-- `resume_session:=true` — continue from the last visited-frontier checkpoint
-  (`<map_prefix>_session.json`, written automatically every 10 goals) instead of starting fresh
-- `info_gain_mode:=fov` (with `frontier_scorer:=weighted`) — sensor-cone info gain instead of
-  the default fixed-radius `ring`; tune with `info_gain_fov`/`info_gain_max_depth`
+Multi-robot allocation (Hungarian vs greedy) is under [8. Fleet & explore](#8-fleet--explore).
 
 ### B — Save the map
 
@@ -315,6 +311,13 @@ Per-robot slam_toolbox maps merged into `/map_merged` (10x speed).
 
 ![RTAB-Map 3D lidar exploring simple_rooms in RViz](images/rtabmap_3d_lidar_simple_rooms.gif)
 
+View it live: add a PointCloud2 display on `/cloud_map` in RViz (RViz cannot save it). Save and open it afterwards:
+`rtabmap_db:=my.db` on launch, then `rtabmap-export --cloud --voxel 0.02 --output my my.db` and open `my_cloud.ply` in MeshLab or CloudCompare.
+
+Is the map complete? In RViz the 2D `/map` shows unknown cells in grey (grey inside the walls = not mapped yet). For 3D, `cloud_score/` colours the true surface by distance to your map, so red is what is still missing:
+`python3 -m cloud_score my_cloud.ply truth.ply --align --plot-missing missing.png --plot errors.png`
+(`--plot` shows the opposite, map points far from the true surface). `python3 -m cloud_score.mesh my_cloud.ply my.stl` makes a mesh, and `python3 -m cloud_score.mesh_marker /abs/my.stl` shows it in RViz as a Marker on `/mesh_marker`.
+
 #### slam_toolbox + MPC controller (maze)
 
 `controller:=mpc world_name:=maze explore:=true`
@@ -345,25 +348,6 @@ Needs GTK-enabled OpenCV for the viewer windows, see `docker/orb_slam3/params/ro
     <td colspan="2" align="center"><b>Current Frame, tracked features (cafe)</b><br><img src="images/orbslam3_cafe_current_frame.png" alt="ORB-SLAM3 tracked features, cafe" width="420"/></td>
   </tr>
 </table>
-
-### PID vs LQR vs MPC tracking (offline)
-
-Same three paths, 10 runs each, ideal unicycle, no ROS. `pid_goal` is `pid_controller.py` as shipped (aims at the final goal, so it cuts corners); `pid_carrot` is the same law aimed at a point 0.5 m ahead on the path. All reached the goal in 10/10 runs. The earlier LQR ran above its `v_ref` (it counted its lookahead lead as error, so it looked fastest); it now cruises at `v_ref`, and with `q_cross` 20 / lookahead 0.15 / `v_ref` 0.42 (tuned on seeds 10-19, scored on 0-9) it tracks curves close to MPC (0.022 vs 0.018 m mean error on the S-curve, 0.023 vs 0.027 m on the tight turn) at MPC-like speed (20.5 vs 20.1 s, 14.0 vs 14.4 s). Ideal unicycle only: no noise or actuator lag, so a real robot may need a lower `v_ref`. The MPC acceleration limit was applied per 0.2 s prediction step to a command that lasts one 0.1 s control period, so it was effectively 2x `a_max`; it now uses the control period for the first command. Full table and method: [`docs/tracker_comparison.md`](docs/tracker_comparison.md), rerun with `src/rosnav_bot/scripts/compare_trackers.py`.
-
-| Path | Controller | XTE mean (m) | XTE max after 3 s (m) | Time to goal (s) | Max dv per step (m/s) | Solve median / p95 (ms) |
-|---|---|---|---|---|---|---|
-| straight | pid_goal | 0.047 | 0.157 | 13.3 | 0.46 | 0.01 / 0.01 |
-| straight | pid_carrot | 0.009 | 0.033 | 20.4 | 0.28 | 0.03 / 0.06 |
-| straight | lqr | 0.010 | 0.022 | 15.2 | 0.10 | 0.21 / 1.29 |
-| straight | mpc | 0.015 | 0.063 | 17.1 | 0.10 | 2.79 / 4.88 |
-| s_curve | pid_goal | 0.401 | 0.852 | 14.1 | 0.09 | 0.00 / 0.00 |
-| s_curve | pid_carrot | 0.032 | 0.056 | 25.6 | 0.30 | 0.03 / 0.04 |
-| s_curve | lqr | 0.022 | 0.040 | 20.5 | 0.10 | 0.18 / 1.14 |
-| s_curve | mpc | 0.018 | 0.072 | 20.1 | 0.10 | 3.37 / 5.84 |
-| tight_turn | pid_goal | 0.539 | 1.243 | 9.4 | 0.23 | 0.00 / 0.01 |
-| tight_turn | pid_carrot | 0.033 | 0.133 | 18.5 | 0.28 | 0.02 / 0.03 |
-| tight_turn | lqr | 0.023 | 0.067 | 14.0 | 0.10 | 0.14 / 0.84 |
-| tight_turn | mpc | 0.027 | 0.063 | 14.4 | 0.10 | 2.90 / 4.66 |
 
 ### Benchmarks
 
@@ -605,6 +589,8 @@ ros2 run rosnav_bot cbf_safety_filter.py --ros-args -p self_ns:=robot1 -p neighb
 <p><sub>MAPF = offline conflict-free plan for all robots (CBS optimal, ECBS bounded, PP fast); CBF = runtime filter that keeps robots ≥ safe_dist apart — details in concepts.md</sub></p>
 
 ## 8. Fleet & explore
+
+**Multi-robot allocation (offline, synthetic):** with the coordinator's own `utility` scorer on random scenarios, `allocation:=hungarian` cut assigned travel distance by 3.8% to 36.8% against greedy for about the same frontier size, with no duplicate goals. Not a robot run ([details](concepts.md#hungarian-vs-greedy-offline-benchmark-2026-11-23)).
 
 ```bash
 ros2 launch rosnav_bot slam_nav.launch.py world_name:=hospital explore:=true
