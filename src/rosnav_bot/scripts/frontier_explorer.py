@@ -213,6 +213,14 @@ class FrontierExplorer(Node):
         self.declare_parameter('local_minimum_min_free_cell_growth', 20)
         self.declare_parameter('stuck_zone_radius', 0.0)   # 0 = off
         self.declare_parameter('stuck_zone_s', 180.0)
+        self.declare_parameter('plateau_stop_s', 0.0)           # 0 = off
+        self.declare_parameter('plateau_min_gain_m2', 3.0)
+        self.declare_parameter('blacklist_expiry_s', 0.0)       # 0 = blacklist lasts until forgiven
+        self._plateau_stop_s = float(self.get_parameter('plateau_stop_s').value)
+        self._plateau_min_gain = float(self.get_parameter('plateau_min_gain_m2').value)
+        self._blacklist_expiry_s = float(self.get_parameter('blacklist_expiry_s').value)
+        self._area_history = []
+        self._blacklist_times = {}
         self.declare_parameter('revisit_avoid_radius', 0.0)     # 0 = off
         self.declare_parameter('viewpoint_min_new_m2', 0.2)
         self.declare_parameter('viewpoint_max_candidates', 80)
@@ -530,6 +538,34 @@ class FrontierExplorer(Node):
             f'{radius:.1f}m for {self._stuck_zone_s:.0f}s.')
         return min(0.9, 0.3 * repeats)
 
+    def _plateau_reached(self) -> bool:
+        """True when the mapped area grew by less than plateau_min_gain_m2 over the last plateau_stop_s."""
+        window = getattr(self, '_plateau_stop_s', 0.0)
+        hist = getattr(self, '_area_history', [])
+        if window <= 0.0 or len(hist) < 2:
+            return False
+        now, latest = hist[-1]
+        if now - hist[0][0] < window:
+            return False
+        old = [a for t, a in hist if now - t >= window]
+        return latest - (old[-1] if old else hist[0][1]) < self._plateau_min_gain
+
+    def _expire_blacklist(self):
+        """Let blacklisted frontiers be tried again after blacklist_expiry_s."""
+        ttl = getattr(self, '_blacklist_expiry_s', 0.0)
+        if ttl <= 0.0:
+            return
+        now = time.monotonic()
+        for pt, when in list(self._blacklist_times.items()):
+            if now - when >= ttl:
+                del self._blacklist_times[pt]
+                for lst in (self._visited, self._blacklisted_visited):
+                    if pt in lst:
+                        lst.remove(pt)
+                self._fail_counts[:] = [e for e in self._fail_counts
+                                        if math.hypot(e[0] - pt[0], e[1] - pt[1]) >= self._revisit_r]
+                self.get_logger().info(f'Blacklist for ({pt[0]:.2f}, {pt[1]:.2f}) expired — may retry.')
+
     def _beside_visited(self, x, y) -> bool:
         radius = getattr(self, '_revisit_avoid_radius', 0.0)
         return radius > 0.0 and any(math.hypot(x - vx, y - vy) <= radius for vx, vy in self._visited)
@@ -693,6 +729,12 @@ class FrontierExplorer(Node):
             self._save_map_once()
             return
 
+        if self._plateau_reached():
+            self.get_logger().info(
+                f'Map area grew under {self._plateau_min_gain:.1f} m2 in the last '
+                f'{self._plateau_stop_s:.0f}s — exploration complete (map plateau).')
+            self._finish_exploration()
+            return
         goal, pick = self._best_frontier(frontiers, pos)
         if goal is None:
             if pos is None:
@@ -868,6 +910,7 @@ class FrontierExplorer(Node):
                 f'{robot_note}{tf_note}')
             self._last_free_cells = free_count
             self._last_growth_log = now
+            self._area_history.append((now, free_count * res * res))
 
         mask = self._frontier_mask(free, unknown)
         raw_count = int(mask.sum())
@@ -1303,6 +1346,7 @@ class FrontierExplorer(Node):
         }
         if pos is None:
             return None, empty
+        self._expire_blacklist()
         n_visited = n_costmap = n_near = n_ok = n_unreachable = n_failed = n_suspicious = 0
         far_candidates = []
         near_candidates = []
@@ -1962,6 +2006,7 @@ class FrontierExplorer(Node):
                         f'(max_retries={self._max_retries}).')
                     self._visited.append((fx, fy))
                     self._blacklisted_visited.append((fx, fy))
+                    self._blacklist_times[(fx, fy)] = time.monotonic()
                 else:
                     self.get_logger().warn(
                         f'Fail count ({fx:.2f}, {fy:.2f}) = {entry[2]}/'

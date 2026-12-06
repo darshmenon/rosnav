@@ -1101,6 +1101,8 @@ def _build_runtime_actions(context, pkg_share: str):
                     'frontier_clearance_radius': LaunchConfiguration('frontier_clearance_radius'),
                     'stuck_zone_radius': LaunchConfiguration('stuck_zone_radius'),
                     'revisit_avoid_radius': LaunchConfiguration('revisit_avoid_radius'),
+                    'plateau_stop_s': LaunchConfiguration('plateau_stop_s'),
+                    'blacklist_expiry_s': LaunchConfiguration('blacklist_expiry_s'),
                     'viewpoint_min_new_m2': LaunchConfiguration('viewpoint_min_new_m2'),
                     'viewpoint_max_candidates': LaunchConfiguration('viewpoint_max_candidates'),
                     'resume_session': resume_session,
@@ -1776,6 +1778,12 @@ def generate_launch_description():
             name='goal_pullback', default_value='0.55',
             description='Stand back from unknown frontier edge into free space (m). '
                         'Should be >= global inflation_radius (0.5)'),
+        DeclareLaunchArgument(
+            name='plateau_stop_s', default_value='0.0',
+            description='Declare exploration complete when the mapped area grew under 3 m2 in this many seconds; 0 = off.'),
+        DeclareLaunchArgument(
+            name='blacklist_expiry_s', default_value='0.0',
+            description='Let blacklisted frontiers be retried after this many seconds; 0 = until all else is done.'),
         DeclareLaunchArgument(
             name='revisit_avoid_radius', default_value='0.0',
             description='Prefer goals farther than this (m) from places already visited; 0 = off.'),

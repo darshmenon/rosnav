@@ -780,3 +780,23 @@ def test_viewpoint_compares_far_small_frontiers_too(monkeypatch):
     pool.append(({'point': (0.2, 0.2), 'size_m': 0.4}, 25.0))
     node._viewpoint_pick(pool)
     assert 25.0 in seen['distances']
+
+
+def test_plateau_stop_needs_a_full_quiet_window():
+    assert make_bare()._plateau_reached() is False
+    flat = make_bare(_plateau_stop_s=100.0, _plateau_min_gain=3.0, _area_history=[(0.0, 50.0), (60.0, 51.0)])
+    assert flat._plateau_reached() is False
+    flat._area_history = [(0.0, 50.0), (60.0, 51.0), (120.0, 52.0)]
+    assert flat._plateau_reached() is True
+    flat._area_history = [(0.0, 50.0), (60.0, 60.0), (120.0, 70.0)]
+    assert flat._plateau_reached() is False
+
+
+def test_blacklist_expiry_lets_a_frontier_be_retried():
+    import time as _t
+    node = make_bare(_blacklist_expiry_s=10.0, _blacklist_times={(1.0, 1.0): _t.monotonic() - 20},
+                     _visited=[(1.0, 1.0)], _blacklisted_visited=[(1.0, 1.0)], _fail_counts=[[1.0, 1.0, 2]],
+                     _revisit_r=0.3)
+    node._expire_blacklist()
+    assert node._visited == [] and node._fail_counts == []
+    assert make_bare()._expire_blacklist() is None
