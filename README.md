@@ -20,6 +20,17 @@
 - **Odometry filter:** EKF or UKF
 - **Robot:** diff-drive, mecanum or Ackermann, alone or as a fleet with frontier exploration, Hungarian goal allocation and map merging
 
+<p align="center"><img src="images/hospital_explore_timelapse.gif" alt="Time-lapse of frontier exploration in the hospital world, shown in RViz" width="420"></p>
+<p align="center">Hospital exploration in RViz</p>
+
+| | Supported |
+|---|---|
+| SLAM | SLAM Toolbox, RTAB-Map (2D, 3D lidar, RGB-D), ORB-SLAM3, Cartographer |
+| Controllers | DWB, MPPI, Regulated Pure Pursuit, MPC |
+| Robots | diff-drive, mecanum, Ackermann (one or a fleet) |
+| Exploration | `builtin`, `explore_lite`, `frontier`, `rrt` |
+| ROS 2 | Humble, Jazzy |
+
 ```bash
 ros2 launch rosnav_bot slam_nav.launch.py world_name:=hospital explore:=true   # one robot
 ros2 launch rosnav_bot multi_robot.launch.py robot_count:=3                    # a fleet
@@ -56,8 +67,7 @@ What sets it apart is how it is checked. Results are scored against simulator gr
 - [10. YOLO object detection](#10-yolo-object-detection)
 - [11. ArUco docking](#11-aruco-docking)
 - [12. LLM voice navigation](#12-llm-voice-navigation)
-- [15. Gaussian Splatting capture](#15-gaussian-splatting-capture)
-- [16. AI training (YOLO · Gaussian Splat keepout · RL)](#16-ai-training-yolo--gaussian-splat-keepout--rl)
+- [15. Gaussian Splatting capture · 16. AI training](#15-gaussian-splatting-capture--16-ai-training)
 
 **Reference**
 - [Standalone tools](#standalone-tools)
@@ -142,12 +152,14 @@ Pick a backend with `explorer:=` (comparison in [concepts.md §9](concepts.md#9-
 
 | `explorer:=` | What it is |
 |---|---|
-| `builtin` (default) | Our own pipeline: reachability filter, clustering, safe goal placement, utility scoring. Best in the cafe test (~50k cells). |
-| `explore_lite` | m-explore-ros2. Finishes cleanly on some worlds, gave up early in the cafe. |
-| `frontier` | frontier_exploration_ros2 (MRTSP). |
-| `rrt` | rrt_explore, sampling-based. |
+| `builtin` (default) | Our own pipeline: reachability filter, clustering, safe goal placement, utility scoring. About 50k cells in the 2026-10-11 cafe test, where `explore_lite` gave up at about 1.2k. |
+| `explore_lite` | m-explore-ros2. Finished cleanly on house and office (22% and 36.5% coverage) but stops early in some worlds. |
+| `frontier` | frontier_exploration_ros2 (MRTSP). 29% on house; stuck-frontier bug fixed 2026-08-26. |
+| `rrt` | rrt_explore, sampling-based. Did not run in single-robot mode until two bugs were fixed 2026-08-26. |
 
 `builtin` extras: `exploration_boundary:="x1,y1,..."` (confine to a polygon), `resume_session:=true` (continue from the last checkpoint), `info_gain_mode:=fov` (sensor-cone info gain). Details in concepts.md §9.
+
+Experimental: `frontier_scorer:=viewpoint` picks goals by how much new area the lidar would see from them ([results and limits](concepts.md#911-viewpoint-scorer-experimental)).
 
 Multi-robot allocation (Hungarian vs greedy) is under [8. Fleet & explore](#8-fleet--explore).
 
@@ -311,12 +323,7 @@ Per-robot slam_toolbox maps merged into `/map_merged` (10x speed).
 
 ![RTAB-Map 3D lidar exploring simple_rooms in RViz](images/rtabmap_3d_lidar_simple_rooms.gif)
 
-View it live: add a PointCloud2 display on `/cloud_map` in RViz (RViz cannot save it). Save and open it afterwards:
-`rtabmap_db:=my.db` on launch, then `rtabmap-export --cloud --voxel 0.02 --output my my.db` and open `my_cloud.ply` in MeshLab or CloudCompare.
-
-Is the map complete? In RViz the 2D `/map` shows unknown cells in grey (grey inside the walls = not mapped yet). For 3D, `cloud_score/` colours the true surface by distance to your map, so red is what is still missing:
-`python3 -m cloud_score my_cloud.ply truth.ply --align --plot-missing missing.png --plot errors.png`
-(`--plot` shows the opposite, map points far from the true surface). `python3 -m cloud_score.mesh my_cloud.ply my.stl` makes a mesh, and `python3 -m cloud_score.mesh_marker /abs/my.stl` shows it in RViz as a Marker on `/mesh_marker`.
+3D cloud viewing and map-completeness scoring (`cloud_score`): [concepts.md](concepts.md#appendix-moved-from-the-readme).
 
 #### slam_toolbox + MPC controller (maze)
 
@@ -733,153 +740,9 @@ ros2 run rosnav_bot multi_teleop.py
 ---
 
 
-## 15. Gaussian Splatting capture
+## 15. Gaussian Splatting capture · 16. AI training
 
-Feasibility spike: capture a photo set + exact Gazebo-ground-truth poses for [3D Gaussian Splatting](https://docs.nerf.studio/nerfology/methods/splat.html) — no robot, no COLMAP.
-
-<table align="center">
-  <tr>
-    <td align="center"><b>Reconstruction fly-through</b></td>
-    <td align="center"><b>Fully trained splat, training view</b></td>
-  </tr>
-  <tr>
-    <td><img src="images/gaussian-splat-world-recon.gif" alt="Gaussian Splat reconstruction fly-through" width="420"/></td>
-    <td><img src="images/gs_splat_cafe_final.jpg" alt="Fully trained Gaussian Splat, rendered from a training view" width="420"/></td>
-  </tr>
-</table>
-
-<p align="center"><sub>cafe.world, fully trained splat — 384 captured frames, 30k splatfacto iterations</sub></p>
-
-### A — Capture
-
-```bash
-# Gazebo (headless) + the teleportable capture rig, no robot/nav stack
-ros2 launch rosnav_bot gs_capture.launch.py world_name:=cafe
-
-# Sweep the waypoint grid, write nerfstudio-format data
-ros2 run rosnav_bot gs_capture.py --ros-args \
-  -p world_name:=cafe -p out_dir:=/home/asimov/gs_data/cafe
-```
-
-### B — Train + view (separate nerfstudio venv)
-
-```bash
-source ~/venvs/nerfstudio/bin/activate
-ns-train splatfacto --data /home/asimov/gs_data/cafe --pipeline.model.random-init True nerfstudio-data
-ns-viewer --load-config outputs/.../splatfacto/<timestamp>/config.yml   # → http://localhost:7007
-```
-
-<table align="center">
-  <tr>
-    <td align="center"><b>Ground truth (Gazebo)</b></td>
-    <td align="center"><b>Trained splat — RGB</b></td>
-    <td align="center"><b>Trained splat — depth</b></td>
-  </tr>
-  <tr>
-    <td><img src="images/gs_cafe_ground_truth.png" alt="cafe.world ground truth in Gazebo" width="280"/></td>
-    <td><img src="images/gs_splat_cafe_1.png" alt="Gaussian Splat reconstruction, RGB" width="280"/></td>
-    <td><img src="images/gs_splat_cafe_depth.png" alt="Gaussian Splat reconstruction, depth" width="280"/></td>
-  </tr>
-  <tr>
-    <td colspan="3"><img src="images/gs_splat_cafe_2.png" alt="Gaussian Splat reconstruction close-up" width="860"/></td>
-  </tr>
-</table>
-
-<p align="center"><sub>cafe.world capture, viewed live in the nerfstudio browser viewer — depth confirms geometry, not just color, is coherent</sub></p>
-
-### C — Or view in RViz instead (Gaussian centers as a colored point cloud)
-
-```bash
-# Still in the nerfstudio venv
-ns-export gaussian-splat --load-config outputs/.../splatfacto/<timestamp>/config.yml --output-dir splat_export/
-# --dataparser-transform is required — without it xyz stays in nerfstudio's
-# training-normalized space (~4.5x too small vs. true Gazebo-world meters on
-# a real capture), not the file ns-export itself writes; see concepts.md §29b.
-python3 src/rosnav_bot/scripts/gs_splat_to_pointcloud.py splat_export/splat.ply splat_points.npz \
-    --dataparser-transform outputs/.../splatfacto/<timestamp>/dataparser_transforms.json
-deactivate
-
-# Back in the ROS 2 environment
-ros2 run rosnav_bot gs_view_pointcloud.py --ros-args -p npz_path:=$(pwd)/splat_points.npz
-rviz2 -d src/rosnav_bot/rviz/gs_capture.rviz
-
-# Or the fuller overview config (splat + keepout/speed costmap + semantic
-# markers + robot model in one view — see §27-29 in concepts.md):
-rviz2 -d src/rosnav_bot/rviz/gs_overview.rviz
-```
-
-<table align="center">
-  <tr>
-    <td align="center"><b>GS splat point cloud (gs_overview.rviz)</b></td>
-    <td align="center"><b>World-scaled, alongside robot + 3D lidar (§29b fix)</b></td>
-    <td align="center"><b>Camera + costmap + splat + robot (gs_overview.rviz)</b></td>
-  </tr>
-  <tr>
-    <td><img src="images/gs_splat_rviz_overview.png" alt="GS splat point cloud in RViz (gs_overview.rviz)" width="280"/></td>
-    <td><img src="images/gs_overview_3d_lidar_wide.png" alt="GS splat, correctly world-scaled, alongside the robot and 3D lidar (see §29b fix)" width="280"/></td>
-    <td><img src="images/gs_overview_3d_lidar.png" alt="Camera, costmap and Gaussian Splat overlay in RViz (cafe)" width="280"/></td>
-  </tr>
-</table>
-
-**Navigation plan:** already wired for a static costmap layer — see [§28](concepts.md#28-gs-costmap-keepout-filter-gs_mask_from_splatpy) (`KeepoutFilter`) and [§30](concepts.md#30-gs-speed-costmap-filter-gs_speed_mask_from_splatpy) (`SpeedFilter`), both driven by `gs_mask_from_splat.py`/`gs_speed_mask_from_splat.py` rasterizing the same Gaussian point cloud into a Nav2 costmap filter mask.
-
-Details → [concepts.md §27](concepts.md#27-gaussian-splatting-capture-rig-gs_capturepy).
-
----
-
-## 16. AI training (YOLO · Gaussian Splat keepout · RL)
-
-Three research pipelines that plug into the existing stack. Core SLAM/Nav2 stay classical.
-
-### A — YOLO fine-tune
-
-```bash
-# Collect frames (camera up)
-ros2 launch rosnav_bot slam_nav.launch.py world_name:=cafe enable_camera:=true
-ros2 run rosnav_bot yolo_collect.py --ros-args -p out_dir:=$HOME/yolo_data/cafe -p max_frames:=200
-# annotate labels/*.txt (YOLO format), then:
-python3 src/rosnav_bot/scripts/yolo_train.py --data $HOME/yolo_data/cafe/dataset.yaml --epochs 50
-
-# smoke (no Gazebo)
-python3 src/rosnav_bot/scripts/yolo_train.py --smoke
-
-# deploy
-ros2 launch rosnav_bot slam_nav.launch.py enable_yolo:=true \
-  yolo_model:=runs/detect/rosnav_yolo/weights/best.pt
-```
-
-### B — Gaussian Splat → Nav2 keepout
-
-```bash
-# full capture → ns-train → mask (needs nerfstudio venv)
-bash src/rosnav_bot/scripts/gs_train_keepout.sh cafe
-
-# or mask-only from an existing points.npz
-MASK_ONLY=1 NPZ=$HOME/gs_data/cafe_points_final.npz \
-  bash src/rosnav_bot/scripts/gs_train_keepout.sh cafe
-
-ros2 launch rosnav_bot slam_nav.launch.py world_name:=cafe \
-  gs_keepout_mask:=src/rosnav_bot/maps/gs_keepout_cafe_final.yaml
-```
-
-### C — RL local planner (PPO)
-
-Trains offline on a map PGM (no Gazebo). Deploys as a research `/cmd_vel` source.
-
-```bash
-pip install stable-baselines3 gymnasium   # optional; default trainer is pure torch
-python3 src/rosnav_bot/scripts/train_ppo.py --smoke
-python3 src/rosnav_bot/scripts/train_ppo.py \
-  --map src/rosnav_bot/maps/map_maze.yaml --timesteps 200000 --out runs/rl/ppo_maze
-
-# with robot up (disable Nav2 controller or remap cmd_vel when testing)
-ros2 run rosnav_bot rl_policy_node.py --ros-args \
-  -p model_path:=runs/rl/ppo_maze/ppo_scan_nav.pt -p goal_x:=2.0 -p goal_y:=1.0
-```
-
-`train_ppo.py` defaults to a pure-PyTorch PPO (`--backend torch`). `--backend sb3` needs a working stable-baselines3 build.
-
----
+Capture a Gazebo world with `gs_capture.py`, train and view a splat, turn it into a Nav2 keepout mask, and fine-tune YOLO or train a PPO local planner. Full commands: [concepts.md](concepts.md#appendix-moved-from-the-readme) (background in §27 and §35).
 
 ## Standalone tools
 

@@ -5,7 +5,7 @@ Frontier-based autonomous exploration.
 
 Uses the same detector/scorer plugins as frontier_coordinator:
   frontier_detector: classic | wfd | rrt        (default wfd)
-  frontier_scorer:   nearest | weighted | utility (default utility)
+  frontier_scorer:   nearest | weighted | utility (default utility) | viewpoint | learned
 
 rrt detector:
   Sampling-based alternative to wfd's full-grid flood fill. Grows a
@@ -39,6 +39,7 @@ import json
 import math
 import os
 import subprocess
+import sys
 import time
 from collections import deque
 
@@ -173,7 +174,14 @@ class FrontierExplorer(Node):
         self.declare_parameter('explorable_area_m2', 0.0)
         self.declare_parameter('empty_frontier_max_wait', 15)
         self.declare_parameter('max_visited_relax_streak', 8)
+        # Below this known-free area, "nothing left to pick" is treated as a cold-start pocket: spin so SLAM
+        # integrates new scans, and wait (90 s budget in total) before declaring completion. 0 disables.
+        self.declare_parameter('pocket_area_m2', 15.0)
+        # Frontiers revealing less than this (m^2) are ignored while any frontier reaches it. 0 disables.
+        self.declare_parameter('min_goal_info_gain', 0.05)
         self.declare_parameter('goal_timeout', 60.0)
+        # Long drives get more than goal_timeout: path length / this speed (m/s), with 60 % slack, up to 240 s.
+        self.declare_parameter('expected_speed', 0.15)
         # A map->odom step this big (a loop closure, or ORB-SLAM3 starting a new Atlas map after tracking loss:
         # seen as 6.5 m / 68 deg) moves the whole map frame, so the active goal now points somewhere else.
         # Cancel it (without blacklisting) and re-plan. 0 disables.
@@ -184,7 +192,7 @@ class FrontierExplorer(Node):
         self.declare_parameter('learned_model_path', '')
         self.declare_parameter('rrt_iterations', 300)
         self.declare_parameter('rrt_step_size', 0.5)
-        self.declare_parameter('frontier_clearance_radius', 0.55)
+        self.declare_parameter('frontier_clearance_radius', 0.70)
         self.declare_parameter('distance_weight', 1.0)
         self.declare_parameter('info_gain_weight', 3.0)
         self.declare_parameter('potential_scale', 3.0)
@@ -203,13 +211,24 @@ class FrontierExplorer(Node):
         self.declare_parameter('local_minimum_min_time', 15.0)
         self.declare_parameter('local_minimum_min_translation', 0.20)
         self.declare_parameter('local_minimum_min_free_cell_growth', 20)
+        self.declare_parameter('stuck_zone_radius', 0.0)   # 0 = off
+        self.declare_parameter('stuck_zone_s', 180.0)
+        self.declare_parameter('revisit_avoid_radius', 0.0)     # 0 = off
+        self.declare_parameter('viewpoint_min_new_m2', 0.2)
+        self.declare_parameter('viewpoint_max_candidates', 80)
+        self._viewpoint_max_candidates = int(self.get_parameter('viewpoint_max_candidates').value)
+        self._revisit_avoid_radius = float(self.get_parameter('revisit_avoid_radius').value)
+        self._viewpoint_min_new_m2 = float(self.get_parameter('viewpoint_min_new_m2').value)
+        self._stuck_zone_radius = float(self.get_parameter('stuck_zone_radius').value)
+        self._stuck_zone_s = float(self.get_parameter('stuck_zone_s').value)
+        self._stuck_spots = []
         self.declare_parameter('behavior_tree', 'explore_nav')
         self.declare_parameter('costmap_topic', 'global_costmap/costmap')
         self.declare_parameter('validate_on_costmap', True)
         # Nav2 OccupancyGrid: 0=free, 1-98=inflation, 99=inscribed, 100=lethal.
         # Goals must be nearly free or Nav2 refuses / stalls in the inflation layer.
         self.declare_parameter('costmap_max_cost', 1)
-        self.declare_parameter('costmap_abort_cost', 99)
+        self.declare_parameter('costmap_abort_cost', 70)
         self.declare_parameter('allow_unknown_costmap', True)
         # Stand this far back from unknown cells into free space (m).
         # Must be >= global inflation_radius (0.5) or goals sit in inflated cells.
@@ -269,7 +288,10 @@ class FrontierExplorer(Node):
         self._max_empty_wait = int(self.get_parameter('empty_frontier_max_wait').value)
         self._max_visited_relax_streak = int(
             self.get_parameter('max_visited_relax_streak').value)
+        self._pocket_area_m2 = float(self.get_parameter('pocket_area_m2').value)
+        self._min_info_gain = float(self.get_parameter('min_goal_info_gain').value)
         self._goal_timeout = self.get_parameter('goal_timeout').value
+        self._expected_speed = float(self.get_parameter('expected_speed').value)
         self._map_jump_m = self.get_parameter('map_jump_cancel_m').value
         self._map_jump_deg = self.get_parameter('map_jump_cancel_deg').value
         self._last_map_odom = None
@@ -335,7 +357,7 @@ class FrontierExplorer(Node):
             self.get_logger().warn(
                 f'Unknown frontier_detector={self._detector!r}; using wfd.')
             self._detector = 'wfd'
-        if self._scorer not in ('nearest', 'weighted', 'utility', 'learned'):
+        if self._scorer not in ('nearest', 'weighted', 'utility', 'viewpoint', 'learned'):
             self.get_logger().warn(
                 f'Unknown frontier_scorer={self._scorer!r}; using utility.')
             self._scorer = 'utility'
@@ -396,6 +418,7 @@ class FrontierExplorer(Node):
         self._hold_goals_until = 0.0
         self._last_cold_spin = 0.0
         self._cold_wait_start = None
+        self._pocket_wait_start = None
         self._cold_spin_proc = None
         self._visited_relax_streak = 0
         self._failed_frontiers: list[dict] = []
@@ -493,6 +516,94 @@ class FrontierExplorer(Node):
         except OSError as e:
             self.get_logger().warn(f'Cold-start spin could not start: {e}')
 
+    def _note_stuck(self, pos) -> float:
+        """Remember where the robot got stuck; return how far to back up (longer each repeat there)."""
+        radius = getattr(self, '_stuck_zone_radius', 0.0)
+        if radius <= 0.0 or pos is None:
+            return 0.3
+        now = time.monotonic()
+        self._stuck_spots = [s for s in self._stuck_spots if s[2] > now]
+        self._stuck_spots.append((pos[0], pos[1], now + self._stuck_zone_s))
+        repeats = sum(math.hypot(pos[0] - x, pos[1] - y) <= radius for x, y, _ in self._stuck_spots)
+        self.get_logger().warn(
+            f'Stuck spot ({pos[0]:.2f}, {pos[1]:.2f}) #{repeats} — avoiding goals within '
+            f'{radius:.1f}m for {self._stuck_zone_s:.0f}s.')
+        return min(0.9, 0.3 * repeats)
+
+    def _beside_visited(self, x, y) -> bool:
+        radius = getattr(self, '_revisit_avoid_radius', 0.0)
+        return radius > 0.0 and any(math.hypot(x - vx, y - vy) <= radius for vx, vy in self._visited)
+
+    def _near_stuck(self, x, y) -> bool:
+        radius = getattr(self, '_stuck_zone_radius', 0.0)
+        if radius <= 0.0:
+            return False
+        now = time.monotonic()
+        return any(until > now and math.hypot(x - sx, y - sy) <= radius for sx, sy, until in self._stuck_spots)
+
+    def _back_out(self, distance=0.3):
+        """The robot stopped moving: reverse a little (Nav2 /backup) before the next goal, and hold goals meanwhile."""
+        self.get_logger().warn(f'No movement — backing up {distance:.1f} m before the next goal.')
+        try:
+            self._backup_proc = subprocess.Popen(
+                ['ros2', 'action', 'send_goal', '/backup', 'nav2_msgs/action/BackUp',
+                 f'{{target: {{x: {distance:.2f}}}, speed: 0.08}}'],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as e:
+            self.get_logger().warn(f'Back-up could not start: {e}')
+            return
+        self._hold_goals_until = time.monotonic() + distance / 0.08 + 4.25
+
+    def _goal_time_limit(self, distance) -> float:
+        speed = getattr(self, '_expected_speed', 0.0)
+        if speed <= 0.0:
+            return self._goal_timeout
+        return max(self._goal_timeout, min(240.0, 1.6 * distance / speed))
+
+    def _in_pocket(self) -> bool:
+        grid, free = getattr(self, '_map', None), getattr(self, '_last_free_cells', None)
+        if grid is None or free is None:
+            return False
+        return free * grid.info.resolution ** 2 < getattr(self, '_pocket_area_m2', 0.0)
+
+    def _pocket_probe(self):
+        """Turn a quarter and drive up to 0.8 m: SLAM only grows the map after real travel."""
+        now = time.monotonic()
+        if now - self._last_cold_spin < 20.0:
+            return
+        if self._cold_spin_proc is not None and self._cold_spin_proc.poll() is None:
+            return
+        self._last_cold_spin = now
+        self.get_logger().warn('Tiny known-free pocket — turning 90 deg and driving up to 0.8 m.')
+        script = ("ros2 action send_goal /spin nav2_msgs/action/Spin '{target_yaw: 1.57}'; "
+                  "ros2 action send_goal /drive_on_heading nav2_msgs/action/DriveOnHeading "
+                  "'{target: {x: 0.8}, speed: 0.1, time_allowance: {sec: 15}}'")
+        try:
+            self._cold_spin_proc = subprocess.Popen(
+                ['bash', '-c', script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as e:
+            self.get_logger().warn(f'Pocket probe could not start: {e}')
+            return
+        self._hold_goals_until = now + 18.0
+
+    def _wait_out_pocket(self, pos, reason) -> bool:
+        """True while a tiny known-free pocket should be probed instead of being called complete."""
+        if not self._in_pocket():
+            return False
+        now = time.monotonic()
+        if self._pocket_wait_start is None:
+            self._pocket_wait_start = now
+        if now - self._pocket_wait_start >= 90.0:
+            return False
+        self._visited_relax_streak = 0
+        self._pocket_probe()
+        if now - self._last_status_log >= 10.0:
+            self.get_logger().warn(
+                f'No usable frontier in a tiny pocket ({reason}) — probing and waiting '
+                f'({now - self._pocket_wait_start:.0f}/90s).')
+            self._last_status_log = now
+        return True
+
     def _explore(self):
         if self._save_proc is not None and self._save_proc.poll() is not None:
             self._save_proc = None
@@ -513,7 +624,8 @@ class FrontierExplorer(Node):
 
         if self._navigating:
             elapsed = time.monotonic() - self._goal_sent_time
-            timed_out = elapsed > self._goal_timeout
+            time_limit = self._goal_time_limit((self._current_frontier_meta or {}).get('distance', 0.0))
+            timed_out = elapsed > time_limit
             invalidated = (
                 not timed_out and self._current_goal is not None
                 and not self._costmap_allows(
@@ -525,9 +637,9 @@ class FrontierExplorer(Node):
             )
             if timed_out or invalidated or local_minimum:
                 if timed_out:
-                    reason = f'exceeded {self._goal_timeout:.0f}s timeout'
+                    reason = f'exceeded {time_limit:.0f}s timeout'
                 elif invalidated:
-                    reason = 'costmap now lethal/inscribed at goal'
+                    reason = 'goal now deep in the inflation band'
                 else:
                     reason = (
                         f'made no map-growth/translation progress for '
@@ -543,6 +655,8 @@ class FrontierExplorer(Node):
                 self._navigating = False
                 self._current_goal_handle = None
                 self._current_frontier_meta = None
+                if local_minimum:
+                    self._back_out(self._note_stuck(self._robot_position()))
             return
 
         if self._map is None:
@@ -621,6 +735,8 @@ class FrontierExplorer(Node):
                     f'No usable frontier but {pick.get("n_suspicious", 0)} were hard-rejected as suspicious '
                     f'({reason}) — loosening suspicious_frontier_hard_ratio to {self._suspect_hard_ratio:.0f} '
                     f'(round {self._suspect_relax_rounds}/3) before declaring completion.')
+                return
+            if self._wait_out_pocket(pos, reason):
                 return
             if not self._confirm_empty(reason):
                 return
@@ -1216,6 +1332,11 @@ class FrontierExplorer(Node):
                 # Excluded outright, before the visited/costmap/near checks.
                 n_unreachable += 1
                 continue
+            if math.hypot(fx - pos[0], fy - pos[1]) <= self._min_viable_dist:
+                # The path distance runs to the frontier cell; the pulled-back goal itself can still be
+                # inside Nav2's goal tolerance and "succeed" without moving (hospital 2026-12-05).
+                n_unreachable += 1
+                continue
             if self._already_visited(fx, fy):
                 n_visited += 1
                 visited_candidates.append((frontier, fx, fy))
@@ -1238,8 +1359,17 @@ class FrontierExplorer(Node):
         # explorer conclude "exploration complete" before it has ever moved.
         pool, relaxed = (far_candidates, False) if far_candidates else (near_candidates, True)
 
+        # Slivers are only worth driving to once nothing better is left.
+        min_gain = getattr(self, '_min_info_gain', 0.0)
+        pool = [(f, d) for f, d in pool if f.get('info_gain', 0.0) >= min_gain] or pool
+        # Goals back where the robot recently got stuck wait until nothing else is left.
+        pool = [(f, d) for f, d in pool if not self._near_stuck(*f['point'])] or pool
+        # Likewise goals next to places already visited: only when there is nowhere fresh to go.
+        pool = [(f, d) for f, d in pool if not self._beside_visited(*f['point'])] or pool
+
         best, best_score, best_meta = None, float('-inf'), None
-        for frontier, d in pool:
+        planned = self._viewpoint_pick(pool) if getattr(self, '_scorer', '') == 'viewpoint' else None
+        for frontier, d in (pool if planned is None else [planned]):
             score = self._score_frontier(frontier, d)
             if score > best_score:
                 best_score = score
@@ -1277,7 +1407,9 @@ class FrontierExplorer(Node):
             # forever just spins the robot in place. Give up for real once
             # the streak is too long, instead of looping indefinitely.
             self._visited_relax_streak += 1
-            if self._visited_relax_streak > self._max_visited_relax_streak:
+            # In a tiny pocket, hopping between visited spots never grows the map: go to the probe quickly.
+            limit = 2 if self._in_pocket() else self._max_visited_relax_streak
+            if self._visited_relax_streak > limit:
                 self.get_logger().warn(
                     f'Visited-relax fired {self._visited_relax_streak} times in a row '
                     f'with no real progress — the known-free region likely stopped '
@@ -1334,6 +1466,24 @@ class FrontierExplorer(Node):
                 self._last_min_dist_relax_warn = now
         return best, best_meta
 
+    def _viewpoint_pick(self, pool, max_candidates=None, lidar_range=12.0):
+        """frontier_scorer:=viewpoint — (frontier, distance) chosen by viewpoint_planner, or None to fall back."""
+        if self._map is None or not pool:
+            return None
+        here = os.path.dirname(os.path.realpath(__file__))
+        if here not in sys.path:
+            sys.path.append(here)
+        import viewpoint_planner
+        info = self._map.info
+        grid = np.asarray(self._map.data, dtype=np.int16).reshape(info.height, info.width)
+        limit = max_candidates or getattr(self, '_viewpoint_max_candidates', 80)
+        short = sorted(pool, key=lambda p: -p[0]['size_m'])[:limit]
+        index, _ = viewpoint_planner.pick(
+            grid, [_world_to_cell(*f['point'], info) for f, _ in short], [d for _, d in short],
+            [f['point'] for f, _ in short], lidar_range / info.resolution,
+            min_new=max(1, int(getattr(self, '_viewpoint_min_new_m2', 0.2) / info.resolution ** 2)))
+        return None if index is None else short[index]
+
     def _score_frontier(self, frontier, distance):
         suspicious_ratio = self._suspicious_frontier_ratio(
             frontier['size_m'], frontier.get('clearance', 0.0))
@@ -1361,6 +1511,7 @@ class FrontierExplorer(Node):
             # minimize potential*dist - gain*size  →  maximize this
             score = (
                 self._gain_scale * frontier['size_m']
+                + getattr(self, '_info_w', 0.0) * frontier.get('info_gain', 0.0)
                 - self._potential_scale * distance)
         elif self._scorer == 'weighted':
             score = self._info_w * frontier['info_gain'] - self._dist_w * distance
@@ -1800,6 +1951,7 @@ class FrontierExplorer(Node):
         """Track repeated failures at (roughly) the same frontier and
         blacklist it once it exceeds max_frontier_retries, so exploration
         doesn't retry an unreachable point forever."""
+        self._register_area_failure(fx, fy)
         for entry in self._fail_counts:
             if math.hypot(fx - entry[0], fy - entry[1]) < self._revisit_r:
                 entry[2] += 1
@@ -1818,6 +1970,19 @@ class FrontierExplorer(Node):
         self._fail_counts.append([fx, fy, 1])
         self.get_logger().warn(
             f'Fail count ({fx:.2f}, {fy:.2f}) = 1/{self._max_retries}')
+
+    def _register_area_failure(self, fx, fy, radius=1.5, limit=3):
+        """Several failures close together mean the area is the problem, not one point: suppress all of it."""
+        history = getattr(self, '_area_failures', [])
+        history.append((fx, fy))
+        self._area_failures = history = history[-30:]
+        near = [p for p in history if math.hypot(fx - p[0], fy - p[1]) <= radius]
+        if len(near) < limit:
+            return
+        self._area_failures = [p for p in history if p not in near]
+        self._failed_frontiers.append({'point': (fx, fy), 'time': time.monotonic(), 'radius': radius})
+        self.get_logger().warn(
+            f'{len(near)} failures within {radius:.1f} m of ({fx:.2f}, {fy:.2f}) — suppressing the whole area.')
 
     def _remember_failed_frontier(self, goal, frontier_meta=None):
         now = time.monotonic()

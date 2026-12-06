@@ -1038,6 +1038,8 @@ def _build_runtime_actions(context, pkg_share: str):
                         'stop_distance':     0.42,
                         'slowdown_distance': 0.6,
                         'front_angle_deg':   120.0,
+                        # Footprint is 0.25 m half-width: a wall or door jamb off to the side must not block driving.
+                        'corridor_half_width': 0.30,
                         'watch_all_around':  False,
                         'relay_mode':        True,
                         'use_sim_time':      True,
@@ -1097,6 +1099,10 @@ def _build_runtime_actions(context, pkg_share: str):
                     'costmap_max_cost': LaunchConfiguration('costmap_max_cost'),
                     'goal_pullback': LaunchConfiguration('goal_pullback'),
                     'frontier_clearance_radius': LaunchConfiguration('frontier_clearance_radius'),
+                    'stuck_zone_radius': LaunchConfiguration('stuck_zone_radius'),
+                    'revisit_avoid_radius': LaunchConfiguration('revisit_avoid_radius'),
+                    'viewpoint_min_new_m2': LaunchConfiguration('viewpoint_min_new_m2'),
+                    'viewpoint_max_candidates': LaunchConfiguration('viewpoint_max_candidates'),
                     'resume_session': resume_session,
                     'session_state_path': session_state_path,
                     'info_gain_mode': LaunchConfiguration('info_gain_mode'),
@@ -1734,6 +1740,7 @@ def generate_launch_description():
         DeclareLaunchArgument(
             name='frontier_scorer', default_value='utility',
             description='Frontier scorer: utility (size/distance tradeoff), weighted, nearest, '
+                        'viewpoint (ray-cast coverage + visit order), '
                         'or learned (trained NN, needs learned_model_path — see concepts.md, '
                         'scripts/train_frontier_ppo.py)'),
         DeclareLaunchArgument(
@@ -1770,7 +1777,20 @@ def generate_launch_description():
             description='Stand back from unknown frontier edge into free space (m). '
                         'Should be >= global inflation_radius (0.5)'),
         DeclareLaunchArgument(
-            name='frontier_clearance_radius', default_value='0.55',
+            name='revisit_avoid_radius', default_value='0.0',
+            description='Prefer goals farther than this (m) from places already visited; 0 = off.'),
+        DeclareLaunchArgument(
+            name='viewpoint_max_candidates', default_value='80',
+            description='frontier_scorer:=viewpoint compares at most this many frontiers, largest first.'),
+        DeclareLaunchArgument(
+            name='viewpoint_min_new_m2', default_value='0.2',
+            description='frontier_scorer:=viewpoint ignores goals that would newly reveal less than this.'),
+        DeclareLaunchArgument(
+            name='stuck_zone_radius', default_value='0.0',
+            description='Avoid goals this close (m) to where the robot recently got stuck, and back up '
+                        'further on repeats; 0 = off (explorer:=builtin only).'),
+        DeclareLaunchArgument(
+            name='frontier_clearance_radius', default_value='0.70',
             description='Min clearance from occupied cells for frontier goals (m)'),
         DeclareLaunchArgument(
             name='exploration_boundary', default_value='',

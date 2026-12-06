@@ -27,6 +27,8 @@ Parameters
   slowdown_factor    scale [0,1]           (default: 0.40)
   front_angle_deg    total forward FOV     (default: 60)
   watch_all_around   ignore FOV, use 360°  (default: false)
+  corridor_half_width m — within the FOV, only count returns this close to the robot's
+                     centre line, i.e. in its driving path (default: 0 = whole cone)
   relay_mode         enable relay pipeline (default: false)
   publish_hz         watchdog timer rate   (default: 20)
 
@@ -58,6 +60,11 @@ STOP     = 'STOP'
 _SCAN_TIMEOUT = 2.0
 
 
+def in_path(rng, angle, half_width):
+    """True if a return at (rng, angle) lies within half_width of the centre line (<=0: no limit)."""
+    return half_width <= 0.0 or abs(rng * math.sin(angle)) <= half_width
+
+
 class CollisionMonitor(Node):
     def __init__(self):
         super().__init__('collision_monitor')
@@ -68,6 +75,7 @@ class CollisionMonitor(Node):
         self.declare_parameter('slowdown_factor',   0.40)
         self.declare_parameter('front_angle_deg',   60.0)
         self.declare_parameter('watch_all_around',  False)
+        self.declare_parameter('corridor_half_width', 0.0)
         self.declare_parameter('relay_mode',        False)
         self.declare_parameter('publish_hz',        20.0)
 
@@ -77,6 +85,7 @@ class CollisionMonitor(Node):
         self._factor   = self.get_parameter('slowdown_factor').value
         self._half_fov = math.radians(self.get_parameter('front_angle_deg').value / 2.0)
         self._all      = self.get_parameter('watch_all_around').value
+        self._corridor = float(self.get_parameter('corridor_half_width').value)
         self._relay    = self.get_parameter('relay_mode').value
         hz             = self.get_parameter('publish_hz').value
 
@@ -117,7 +126,8 @@ class CollisionMonitor(Node):
             valid = []
             for i, r in enumerate(msg.ranges):
                 angle = msg.angle_min + i * msg.angle_increment
-                if abs(angle) <= self._half_fov and msg.range_min < r < msg.range_max:
+                if (abs(angle) <= self._half_fov and msg.range_min < r < msg.range_max
+                        and in_path(r, angle, self._corridor)):
                     valid.append(r)
 
         self._min_range = min(valid) if valid else float('inf')

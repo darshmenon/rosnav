@@ -57,3 +57,11 @@ def test_clear_passes_everything():
     m = _monitor(cm.CLEAR, v)
     m._publish_relay()
     assert m._cmd_pub.sent[-1] is v
+
+
+def test_side_obstacle_outside_the_driving_path_is_ignored():
+    # 0.42 m away at 60 deg is 0.36 m to the side: beside a 0.25 m half-width robot, not in front of it
+    assert cm.in_path(0.42, 1.047, 0.30) is False
+    assert cm.in_path(0.42, 0.0, 0.30) is True
+    assert cm.in_path(0.42, -0.6, 0.30) is True
+    assert cm.in_path(0.42, 1.047, 0.0) is True     # 0 keeps the whole-cone behaviour

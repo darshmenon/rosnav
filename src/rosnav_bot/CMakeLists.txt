@@ -48,6 +48,9 @@ install(
     scripts/path_planning.py
     scripts/waypoint_nav.py
     scripts/frontier_explorer.py
+    scripts/viewpoint_planner.py
+    scripts/gen_zone_mask.py
+    scripts/bench_viewpoint_offline.py
     scripts/route_goal.py
     scripts/decentral_gz_run.py
     scripts/decentral_gz_scenarios.py
@@ -184,6 +187,8 @@ if(BUILD_TESTING)
 
   find_package(ament_cmake_pytest REQUIRED)
   ament_add_pytest_test(test_frontier_explorer test/test_frontier_explorer.py)
+  ament_add_pytest_test(test_viewpoint_planner test/test_viewpoint_planner.py)
+  ament_add_pytest_test(test_gen_zone_mask test/test_gen_zone_mask.py)
   ament_add_pytest_test(test_frontier_env test/test_frontier_env.py)
   ament_add_pytest_test(test_coverage_order test/test_coverage_order.py)
   ament_add_pytest_test(test_coverage_start test/test_coverage_start.py)

@@ -651,7 +651,7 @@ Edit `WAYPOINTS` at the top of the script to change the route.
 1. Subscribe to `/map` (OccupancyGrid from SLAM).
 2. Find **frontier cells** — free cells (value 0) adjacent to unknown cells (value -1) — via a pluggable `frontier_detector`: `wfd` (default, reachable-space flood fill), `classic` (full-grid scan), or `rrt` (sampling-based, see below).
 3. Cluster frontiers using in-node connected-component labelling (no SciPy required).
-4. Score clusters via a pluggable `frontier_scorer` (`utility` default: size/distance tradeoff, `weighted`, or `nearest`) and pick the best as the next navigation goal (uses TF robot pose).
+4. Score clusters via a pluggable `frontier_scorer` (`utility` default: size/distance tradeoff, `weighted`, `nearest`, or the experimental `viewpoint`, §9.11) and pick the best as the next navigation goal (uses TF robot pose).
 5. Send the goal to Nav2 via `NavigateToPose`.
 6. Repeat until no frontiers remain.
 
@@ -843,6 +843,36 @@ So an empty plan is the symptom of a **plan whose start is more than ~2 m from w
 **Cause found and fixed (live probe, maze, 2026-11-18).** `plan_probe.py` showed that after a few minutes every `/plan` starts at the *same* pose (`plan0` constant at (-0.12,-0.74)) while the robot drives from x=-1.9 to -2.9: **planner_server's view of the robot pose freezes**, the same family as the controller_server freeze of 2026-11-01, but in the one process our fix left alone. Its global costmap obstacle layer still read `/scan` (a tf2 MessageFilter in the map frame). Dropping that source (`global_scan:=false`, now the default in `slam_nav.launch.py`; `_common.global_drop_scan_patch`) gave **0 bad plans of 472, max start distance 0.03 m, 138 distinct `plan0` positions, 0 "0 poses" lines** (before: 168 of 316 bad). Obstacles still reach the planner through the local costmap and the static map. Not yet in `multi_robot.launch.py`, and one 6-minute run is the only verification.
 
 **To settle it (the earlier plan)** run `local/bench/plan_probe.py` beside a live maze trial: it prints `dist(robot, plan[0])` for every `/plan`. All values below 2 m would rule out (1)-(3) and point at the controller; values above 2 m identify which plans are pruned. Cheap mitigations to try after that: `prune_plan: false` (avoids the wipe), a larger `prune_distance`, or `transform_tolerance`.
+
+### 9.11 Viewpoint scorer (experimental)
+
+`frontier_scorer:=viewpoint` (`scripts/viewpoint_planner.py`) chooses among the usable frontiers in three steps: ray-cast from each candidate to find the unknown cells the lidar would see (walls block the view); greedily keep a few candidates that cover different unknown space; order them so that much area is revealed early on a short drive, and go to the first.
+
+```bash
+ros2 launch rosnav_bot slam_nav.launch.py world_name:=hospital explore:=true frontier_scorer:=viewpoint \
+  gs_keepout_mask:=$PWD/src/rosnav_bot/maps/zones_hospital_keepout.yaml
+python3 src/rosnav_bot/scripts/bench_viewpoint_offline.py     # offline comparison, no ROS
+```
+
+| Launch argument | Default | Effect |
+|---|---|---|
+| `viewpoint_max_candidates` | 80 | frontiers compared, largest first |
+| `viewpoint_min_new_m2` | 0.2 | ignore goals that would reveal less |
+| `stuck_zone_radius` | 0 (off) | hold back goals near where the robot got stuck; back up further on repeats |
+| `revisit_avoid_radius` | 0 (off) | prefer goals away from places already visited |
+
+**Offline** (ideal lidar and driving, no Nav2, 20 candidates; 7 worlds, 8 random starts each, target 90% coverage): `viewpoint` reached the target in 46 of 56 runs, a simplified copy of the `utility` rule in 37. On the 23 starts where every tested variant reached it, goal count was the same (3.9) and distance 23.1 m against 30.1 m.
+
+**Gazebo, hospital world with keep-out zones, DWB, 20 candidates** (single runs on 2026-12-06, not a controlled comparison):
+
+| Run time | Mapped free area | Note |
+|---|---|---|
+| 53 min | 336 m² | stopped after 8 minutes with little new area |
+| 2 h 53 min | 363 m² (89% of the 407 m² connected to the start) | explorer reported complete; 105 of 212 goals cancelled as stuck; an external script nudged the robot 18 times |
+
+Open problems: getting stuck near walls while driving, long trips late in a run for very little new area, and large run-to-run variation. The stuck and revisit options have not been shown to help. The 80-candidate default has no completed comparison run yet.
+
+---
 
 ## 10. Multi-Robot Navigation + Map Sharing
 
@@ -3399,3 +3429,164 @@ cost in a small sampling controller, one mover, 10 seeds x 2 trial kinds. Moving
 avoidance 13 / 29.6 s, stop-and-wait 0 / 22.4 s, velocity obstacle 0 / 23.8 s, time-to-collision cost 0 / about 40 s,
 shadow cost 2-5 / about 39 s. Neither cost beats stop-and-wait here. Several movers and narrow spaces are untested, and
 this says nothing about real Nav2 MPPI.
+
+## Appendix: moved from the README
+
+Longer how-to text that used to live in the README.
+
+### 3D cloud viewing and map completeness
+
+View it live: add a PointCloud2 display on `/cloud_map` in RViz (RViz cannot save it). Save and open it afterwards:
+`rtabmap_db:=my.db` on launch, then `rtabmap-export --cloud --voxel 0.02 --output my my.db` and open `my_cloud.ply` in MeshLab or CloudCompare.
+
+Is the map complete? In RViz the 2D `/map` shows unknown cells in grey (grey inside the walls = not mapped yet). For 3D, `cloud_score/` colours the true surface by distance to your map, so red is what is still missing:
+`python3 -m cloud_score my_cloud.ply truth.ply --align --plot-missing missing.png --plot errors.png`
+(`--plot` shows the opposite, map points far from the true surface). `python3 -m cloud_score.mesh my_cloud.ply my.stl` makes a mesh, and `python3 -m cloud_score.mesh_marker /abs/my.stl` shows it in RViz as a Marker on `/mesh_marker`.
+
+### 15. Gaussian Splatting capture
+
+Feasibility spike: capture a photo set + exact Gazebo-ground-truth poses for [3D Gaussian Splatting](https://docs.nerf.studio/nerfology/methods/splat.html) — no robot, no COLMAP.
+
+<table align="center">
+  <tr>
+    <td align="center"><b>Reconstruction fly-through</b></td>
+    <td align="center"><b>Fully trained splat, training view</b></td>
+  </tr>
+  <tr>
+    <td><img src="images/gaussian-splat-world-recon.gif" alt="Gaussian Splat reconstruction fly-through" width="420"/></td>
+    <td><img src="images/gs_splat_cafe_final.jpg" alt="Fully trained Gaussian Splat, rendered from a training view" width="420"/></td>
+  </tr>
+</table>
+
+<p align="center"><sub>cafe.world, fully trained splat — 384 captured frames, 30k splatfacto iterations</sub></p>
+
+#### A — Capture
+
+```bash
+# Gazebo (headless) + the teleportable capture rig, no robot/nav stack
+ros2 launch rosnav_bot gs_capture.launch.py world_name:=cafe
+
+# Sweep the waypoint grid, write nerfstudio-format data
+ros2 run rosnav_bot gs_capture.py --ros-args \
+  -p world_name:=cafe -p out_dir:=/home/asimov/gs_data/cafe
+```
+
+#### B — Train + view (separate nerfstudio venv)
+
+```bash
+source ~/venvs/nerfstudio/bin/activate
+ns-train splatfacto --data /home/asimov/gs_data/cafe --pipeline.model.random-init True nerfstudio-data
+ns-viewer --load-config outputs/.../splatfacto/<timestamp>/config.yml   # → http://localhost:7007
+```
+
+<table align="center">
+  <tr>
+    <td align="center"><b>Ground truth (Gazebo)</b></td>
+    <td align="center"><b>Trained splat — RGB</b></td>
+    <td align="center"><b>Trained splat — depth</b></td>
+  </tr>
+  <tr>
+    <td><img src="images/gs_cafe_ground_truth.png" alt="cafe.world ground truth in Gazebo" width="280"/></td>
+    <td><img src="images/gs_splat_cafe_1.png" alt="Gaussian Splat reconstruction, RGB" width="280"/></td>
+    <td><img src="images/gs_splat_cafe_depth.png" alt="Gaussian Splat reconstruction, depth" width="280"/></td>
+  </tr>
+  <tr>
+    <td colspan="3"><img src="images/gs_splat_cafe_2.png" alt="Gaussian Splat reconstruction close-up" width="860"/></td>
+  </tr>
+</table>
+
+<p align="center"><sub>cafe.world capture, viewed live in the nerfstudio browser viewer — depth confirms geometry, not just color, is coherent</sub></p>
+
+#### C — Or view in RViz instead (Gaussian centers as a colored point cloud)
+
+```bash
+# Still in the nerfstudio venv
+ns-export gaussian-splat --load-config outputs/.../splatfacto/<timestamp>/config.yml --output-dir splat_export/
+# --dataparser-transform is required — without it xyz stays in nerfstudio's
+# training-normalized space (~4.5x too small vs. true Gazebo-world meters on
+# a real capture), not the file ns-export itself writes; see concepts.md §29b.
+python3 src/rosnav_bot/scripts/gs_splat_to_pointcloud.py splat_export/splat.ply splat_points.npz \
+    --dataparser-transform outputs/.../splatfacto/<timestamp>/dataparser_transforms.json
+deactivate
+
+# Back in the ROS 2 environment
+ros2 run rosnav_bot gs_view_pointcloud.py --ros-args -p npz_path:=$(pwd)/splat_points.npz
+rviz2 -d src/rosnav_bot/rviz/gs_capture.rviz
+
+# Or the fuller overview config (splat + keepout/speed costmap + semantic
+# markers + robot model in one view — see §27-29 in concepts.md):
+rviz2 -d src/rosnav_bot/rviz/gs_overview.rviz
+```
+
+<table align="center">
+  <tr>
+    <td align="center"><b>GS splat point cloud (gs_overview.rviz)</b></td>
+    <td align="center"><b>World-scaled, alongside robot + 3D lidar (§29b fix)</b></td>
+    <td align="center"><b>Camera + costmap + splat + robot (gs_overview.rviz)</b></td>
+  </tr>
+  <tr>
+    <td><img src="images/gs_splat_rviz_overview.png" alt="GS splat point cloud in RViz (gs_overview.rviz)" width="280"/></td>
+    <td><img src="images/gs_overview_3d_lidar_wide.png" alt="GS splat, correctly world-scaled, alongside the robot and 3D lidar (see §29b fix)" width="280"/></td>
+    <td><img src="images/gs_overview_3d_lidar.png" alt="Camera, costmap and Gaussian Splat overlay in RViz (cafe)" width="280"/></td>
+  </tr>
+</table>
+
+**Navigation plan:** already wired for a static costmap layer — see [§28](concepts.md#28-gs-costmap-keepout-filter-gs_mask_from_splatpy) (`KeepoutFilter`) and [§30](concepts.md#30-gs-speed-costmap-filter-gs_speed_mask_from_splatpy) (`SpeedFilter`), both driven by `gs_mask_from_splat.py`/`gs_speed_mask_from_splat.py` rasterizing the same Gaussian point cloud into a Nav2 costmap filter mask.
+
+Details → [concepts.md §27](concepts.md#27-gaussian-splatting-capture-rig-gs_capturepy).
+
+---
+
+### 16. AI training (YOLO · Gaussian Splat keepout · RL)
+
+Three research pipelines that plug into the existing stack. Core SLAM/Nav2 stay classical.
+
+#### A — YOLO fine-tune
+
+```bash
+# Collect frames (camera up)
+ros2 launch rosnav_bot slam_nav.launch.py world_name:=cafe enable_camera:=true
+ros2 run rosnav_bot yolo_collect.py --ros-args -p out_dir:=$HOME/yolo_data/cafe -p max_frames:=200
+# annotate labels/*.txt (YOLO format), then:
+python3 src/rosnav_bot/scripts/yolo_train.py --data $HOME/yolo_data/cafe/dataset.yaml --epochs 50
+
+# smoke (no Gazebo)
+python3 src/rosnav_bot/scripts/yolo_train.py --smoke
+
+# deploy
+ros2 launch rosnav_bot slam_nav.launch.py enable_yolo:=true \
+  yolo_model:=runs/detect/rosnav_yolo/weights/best.pt
+```
+
+#### B — Gaussian Splat → Nav2 keepout
+
+```bash
+# full capture → ns-train → mask (needs nerfstudio venv)
+bash src/rosnav_bot/scripts/gs_train_keepout.sh cafe
+
+# or mask-only from an existing points.npz
+MASK_ONLY=1 NPZ=$HOME/gs_data/cafe_points_final.npz \
+  bash src/rosnav_bot/scripts/gs_train_keepout.sh cafe
+
+ros2 launch rosnav_bot slam_nav.launch.py world_name:=cafe \
+  gs_keepout_mask:=src/rosnav_bot/maps/gs_keepout_cafe_final.yaml
+```
+
+#### C — RL local planner (PPO)
+
+Trains offline on a map PGM (no Gazebo). Deploys as a research `/cmd_vel` source.
+
+```bash
+pip install stable-baselines3 gymnasium   # optional; default trainer is pure torch
+python3 src/rosnav_bot/scripts/train_ppo.py --smoke
+python3 src/rosnav_bot/scripts/train_ppo.py \
+  --map src/rosnav_bot/maps/map_maze.yaml --timesteps 200000 --out runs/rl/ppo_maze
+
+# with robot up (disable Nav2 controller or remap cmd_vel when testing)
+ros2 run rosnav_bot rl_policy_node.py --ros-args \
+  -p model_path:=runs/rl/ppo_maze/ppo_scan_nav.pt -p goal_x:=2.0 -p goal_y:=1.0
+```
+
+`train_ppo.py` defaults to a pure-PyTorch PPO (`--backend torch`). `--backend sb3` needs a working stable-baselines3 build.
+
+---

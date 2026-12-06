@@ -8,6 +8,7 @@ only the attributes each method under test actually reads. That keeps the
 grid math, polygon test, scoring and session-checkpoint logic reproducible
 and checkable without Gazebo/Nav2 running.
 """
+from types import SimpleNamespace
 import importlib.util
 import json
 import math
@@ -684,3 +685,98 @@ def test_rotation_progress_ignored_when_last_yaw_unknown():
     obj = make_bare(_nav_progress_pose=(0.0, 0.0), _nav_progress_free_cells=100, _nav_progress_yaw=None,
                     _local_min_rotation=0.35, _local_min_translation=0.2, _local_min_free_growth=20)
     assert obj._navigation_made_progress((0.0, 0.0), 100, 1.0) is False
+
+
+# ----------------------------------------------------------------------
+# Cold-start pocket: don't call a tiny map "complete" straight away
+# ----------------------------------------------------------------------
+def _pocket_node(free_cells, **extra):
+    info = type('Info', (), {'resolution': 0.05})()
+    attrs = dict(_map=type('Map', (), {'info': info})(), _last_free_cells=free_cells,
+                 _pocket_area_m2=15.0, _pocket_wait_start=None, _visited_relax_streak=9,
+                 _last_status_log=0.0, _pocket_probe=lambda: None)
+    attrs.update(extra)
+    return make_bare(**attrs)
+
+
+def test_tiny_pocket_waits_and_resets_relax_streak():
+    node = _pocket_node(3685)
+    assert node._wait_out_pocket((0.0, 0.0), 'x') is True
+    assert node._visited_relax_streak == 0
+
+
+def test_large_map_does_not_wait():
+    assert _pocket_node(50000)._wait_out_pocket((0.0, 0.0), 'x') is False
+
+
+def test_pocket_wait_budget_expires():
+    node = _pocket_node(3685, _pocket_wait_start=-1000.0)
+    assert node._wait_out_pocket((0.0, 0.0), 'x') is False
+
+
+def test_utility_score_counts_information_gain():
+    explorer = make_bare(_scorer='utility', _suspect_ratio=3.0, _suspect_penalty=8.0, _suspect_buffer=1.0,
+                         _gain_scale=1.0, _potential_scale=3.0, _info_w=3.0, _current_goal=None,
+                         _hyst_r=2.0, _hyst_gain=1.5)
+    poor = {'size_m': 1.0, 'info_gain': 0.0, 'point': (1.0, 0.0), 'clearance': 1.0}
+    rich = dict(poor, info_gain=2.0)
+    assert explorer._score_frontier(rich, 1.0) == pytest.approx(explorer._score_frontier(poor, 1.0) + 6.0)
+
+
+def test_repeated_failures_suppress_the_whole_area():
+    node = make_bare(_failed_frontiers=[], _failed_frontier_cooldown=999.0)
+    node._register_area_failure(0.0, 0.0)
+    node._register_area_failure(1.0, 0.0)
+    node._register_area_failure(9.0, 9.0)
+    assert node._recently_failed(0.5, 0.5) is False
+    node._register_area_failure(0.5, 0.5)
+    assert node._recently_failed(0.5, 1.5) is True
+    assert node._recently_failed(5.0, 5.0) is False
+
+
+def test_goal_time_limit_grows_with_path_length():
+    node = make_bare(_goal_timeout=60.0, _expected_speed=0.15)
+    assert node._goal_time_limit(1.0) == 60.0
+    assert node._goal_time_limit(13.0) == pytest.approx(1.6 * 13.0 / 0.15)
+    assert node._goal_time_limit(100.0) == 240.0
+
+
+def test_stuck_zone_avoids_the_trap_and_backs_up_further_on_repeats():
+    node = make_bare(_stuck_zone_radius=1.2, _stuck_zone_s=999.0, _stuck_spots=[])
+    assert node._note_stuck((0.0, 0.0)) == 0.3
+    assert node._near_stuck(1.0, 0.0) is True
+    assert node._near_stuck(3.0, 0.0) is False
+    assert node._note_stuck((0.2, 0.0)) == 0.6
+
+
+def test_stuck_zone_off_by_default():
+    node = make_bare()
+    assert node._note_stuck((0.0, 0.0)) == 0.3
+    assert node._near_stuck(0.0, 0.0) is False
+
+
+def test_revisit_avoidance_is_off_by_default_and_uses_visited_places():
+    assert make_bare(_visited=[(0.0, 0.0)])._beside_visited(0.0, 0.0) is False
+    node = make_bare(_revisit_avoid_radius=1.0, _visited=[(0.0, 0.0)])
+    assert node._beside_visited(0.8, 0.0) is True
+    assert node._beside_visited(2.0, 0.0) is False
+
+
+def test_viewpoint_compares_far_small_frontiers_too(monkeypatch):
+    scripts = os.path.join(os.path.dirname(__file__), '..', 'scripts')
+    monkeypatch.syspath_prepend(os.path.realpath(scripts))
+    import viewpoint_planner
+    seen = {}
+
+    def fake_pick(grid, cells, distances, points, range_cells, min_new=1):
+        seen['distances'] = list(distances)
+        return None, []
+
+    monkeypatch.setattr(viewpoint_planner, 'pick', fake_pick)
+    info = SimpleNamespace(width=10, height=10, resolution=0.05,
+                           origin=SimpleNamespace(position=SimpleNamespace(x=0.0, y=0.0)))
+    node = make_bare(_map=SimpleNamespace(info=info, data=[0] * 100))
+    pool = [({'point': (0.1, 0.1), 'size_m': 5.0}, 1.0) for _ in range(30)]
+    pool.append(({'point': (0.2, 0.2), 'size_m': 0.4}, 25.0))
+    node._viewpoint_pick(pool)
+    assert 25.0 in seen['distances']
