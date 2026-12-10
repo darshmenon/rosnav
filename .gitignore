@@ -102,3 +102,7 @@ todo_for_blog.md
 images/diagnostics/
 src/rosnav_bot/maps/_backup_before_long/
 src/rosnav_bot/maps/_broken/
+
+# Third-party / unclear licence: keep local, do not commit
+src/kiss-icp/
+src/rosnav_bot/models/person_standing/

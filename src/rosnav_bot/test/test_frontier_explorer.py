@@ -459,6 +459,16 @@ def test_cold_start_all_filtered_waits_instead_of_finishing():
     assert finished == [] and len(spins) == 1
 
 
+def test_cold_start_relaxes_suspicious_early():
+    e, spins, finished = _cold_explorer()
+    e._suspect_relax_rounds = 0
+    e._explore()                       # first pass starts the wait window and spins
+    e._cold_wait_start -= 10.0
+    e._explore()                       # 10 s in: loosen the suspicious reject instead of spinning again
+    assert e._suspect_hard_ratio == 12.0 and e._suspect_relax_rounds == 1
+    assert finished == [] and len(spins) == 1
+
+
 def test_cold_start_gives_up_after_wait_window():
     e, spins, finished = _cold_explorer()
     e._explore()
@@ -790,6 +800,14 @@ def test_plateau_stop_needs_a_full_quiet_window():
     assert flat._plateau_reached() is True
     flat._area_history = [(0.0, 50.0), (60.0, 60.0), (120.0, 70.0)]
     assert flat._plateau_reached() is False
+
+
+def test_plateau_stop_ignores_a_window_with_stuck_events():
+    flat = make_bare(_plateau_stop_s=100.0, _plateau_min_gain=3.0,
+                     _area_history=[(0.0, 50.0), (60.0, 51.0), (120.0, 52.0)], _stuck_times=[70.0])
+    assert flat._plateau_reached() is False
+    flat._stuck_times = [10.0]
+    assert flat._plateau_reached() is True
 
 
 def test_blacklist_expiry_lets_a_frontier_be_retried():

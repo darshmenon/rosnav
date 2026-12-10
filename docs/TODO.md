@@ -1,7 +1,40 @@
 # TODO
 
-State as of 2026-10-12 (paused). Nothing below is committed unless it says so.
+State as of 2026-11-20. Nothing below is committed unless it says so.
 Rules: one-line commits, **no AI co-author**, read an upstream repo's PR rules and get approval before touching it.
+
+The October queue under this section is history. The two open experiments are the ones the 18–20 Nov papers still support.
+
+## Next, from papers and repos (checked 2026-11-20)
+
+Sources for the reasoning: `reports/Social nav next steps.md`, `reports/LIO and VIO next steps.md`. This pass only re-checked the links those notes left open.
+
+### Social nav — discount table failed; next is a longer risk run, then plan-conditioned radii
+The 24-pedestrian stall is 20% collisions, 20% arrivals, 39 s mean time, with `w_prog=1.5` and `w_commit=0.6` already on. PGIF-MPPI (arXiv:2608.08323) gets the same shape on 7 agents: vanilla MPPI 18% success / 82% collisions, their Gaussian cost 41% success / 0% collisions / 59% timeout. They name two unmeasured fixes: lower the human weight when every rollout is costly, and shrink distant predictions. DUCCT-MPPI (arXiv:2605.28330, submitted 2026-05-27) measures the slow version of that: at 9 pedestrians, underconfident prediction reaches 95.41% success in 56.93 s at 0.72 m/s. No public DUCCT repo on 20 Nov 2026 (paper HTML has no code URL).
+- [x] Ran `python3 src/rosnav_bot/scripts/social_nav_core.py compare` (2026-11-20). Defaults, and the only settings used: 8 seeds, 24 people, 20 s, 12 samples, `sigma_scale=0.5`, discount 0.15, adapt at 0.4 scaled by 0.25, safety filter on, `w_prog=1.5`, `w_commit=0.6`. Goal radius 0.3 m. Clearance is edge gap (negative means overlap). People bounce in the box and do not yield. Keep a variant only if collisions stay near 20% and the goal rate moves. None do. Discount is the only row that arrives at all (1 of 8), and it does that at 88% collisions. Do not raise `w_prog` or `w_commit` again, widen conformal radii, replace Nav2 MPPI, or train a flow model for this row.
+- [x] Same run, split the way Francis et al. (arXiv:2306.16740) and SocNavBench do. Success is inside the goal radius. Arena 3.0's "success = fewer than 2 collisions" is not used.
+
+| planner | collision | success | timeout | stall s | progress | speed m/s | path m | intrusion s | clearance m | time on successes s |
+|---|---|---|---|---|---|---|---|---|---|---|
+| risk | 0.00 | 0.00 | 1.00 | 0.3 | 0.38 | 0.60 | 12.1 | 0.7 | 0.65 | — |
+| discount | 0.88 | 0.12 | 0.88 | 3.7 | 0.74 | 0.45 | 9.0 | 11.7 | -0.30 | 19.1 |
+| adapt | 0.12 | 0.00 | 1.00 | 0.4 | 0.39 | 0.60 | 12.1 | 1.1 | 0.58 | — |
+| union | 0.88 | 0.00 | 1.00 | 4.5 | 0.65 | 0.41 | 8.3 | 8.0 | -0.19 | — |
+- [x] Reran current `risk` only at 40 s (2026-11-20). Same 8 seeds, 24 people, 12 samples, filter on. Collision 0.12, success 0.00, timeout 1.00, stall 1.0 s, progress 0.74, speed 0.59 m/s, path 23.6 m, intrusion 1.7 s, clearance 0.44 m. No arrival. It is still moving, and 40 s still does not match the recorded 20% arrivals. Discount, adapt, and union were not rerun.
+- [x] Same 20 s seeds, current `risk`, `use_filter=False`: collision 0.00, success 0.00, stall 0.3 s, progress 0.39, speed 0.61 m/s, path 12.2 m, clearance 0.65 m. That matches the filter-on row. The brake is not what holds success at 0 here. The filter stays on the live stack.
+- [x] Plan-conditioned disc scored offline (2026-11-20), flag `plan_radius` on `RiskPlanner`, default off. The extra 0.15 m shrinks when the candidate is not closing on anyone and never grows past 0.15 m, so the fixed schedule is not widened. Same 8 seeds, 24 people, 20 s: collision 0.12, success 0.00, stall 0.5 s, progress 0.38, speed 0.60 m/s, path 12.0 m, clearance 0.55 m. Goal rate did not move. These people bounce in a box and do not react, so this is not ICP's rebuilt calibration (arXiv:2502.06221). Not adopted.
+- [x] RESONATE re-checked 2026-11-20. The parent repo is on `master`, not `main`: `.gitmodules` points at https://github.com/PIC4SeR/nav2_controller_baselines.git and that URL is still a 404. Not cloned. It remains a comfort cost (arXiv:2611.02937), not the collision fix.
+- [x] MoFlow re-checked 2026-11-20. The ETH-UCY upload is teacher checkpoints only (`eth_ucy/moflow/{eth,hotel,univ,zara1,zara2}/checkpoint_best.pt`, 2025-04-01). No `eth_ucy` student file. NBA weights are under `checkpoints/nba`. The student is trained from the teacher with `imle_eth.py`. Not downloaded. The hotel gate stays 0.347 m learned vs 0.249 m constant velocity.
+- [x] Kinematic link stays. `models/person_standing` is a `<model><link>`, not an `<actor>`. `social_force_peds.py` already writes that model's VelocityControl from `social_force_core.py`. lightsfm (BSD-3-Clause) was not copied in; the local 2D solver is the one on that topic. Do not switch the people to Gazebo actors for a lidar test.
+
+### Lidar odometry — corridor, then glass, KISS-ICP stays the baseline
+Cafe weave at 0.5 m/s: KISS-ICP 0.027 m APE, RKO-LIO 0.045 m, LIO-SAM unbounded, ORB-SLAM3 RGB-D-inertial died in Sophus on flat yaw. Lee et al. 2024 (https://link.springer.com/article/10.1007/s11370-024-00515-8): LIO's gain is aggressive motion; on a smooth drive the IMU does not reliably beat lidar-only. Wheel-IMU `robot_localization` keeps publishing `odom` → `base_link`. Lidar odometry stays a topic.
+- [ ] Corridor at the same 0.5 m/s, KISS-ICP left as the baseline with `publish_odom_tf:=false`. Not started 2026-11-20: `benchmark_kiss_icp.sh` refuses above load 8, and the 1-minute load was 16.5. Command when the machine is idle: `PATTERN=weave RKO=0 LIOSAM=0 src/rosnav_bot/scripts/benchmark_kiss_icp.sh corridor`. If error grows while yaw stays smooth, the residual is the one GenZ-ICP changes (arXiv:2411.06766, RA-L 2025): Hilti-Oxford 2022 Exp07 score 33.33 vs KISS-ICP 0.00, SubT-MRS long corridor 1.99 m vs 8.72 m. Official ROS 2 wrapper: https://github.com/cocel-postech/genz-icp — `ros2 launch genz_icp odometry.launch.py topic:=<cloud> config_file:=corridor.yaml` (also `long_corridor.yaml`). Launch defaults `publish_odom_tf` true and `deskew` false; set TF off so it does not fight the EKF. Authors defer an IMU to future work aimed at aggressive motion. GitHub license field is "Other"; read the license file before copying any of it in.
+- [ ] Glass is a separate run, not a GenZ-ICP run. The same survey says no method fully handles degraded glass returns. IILABS (IEEE 11299054): GLIM on a VLP-16 through a glass door, 1.56 m ATE. GlassGuard (arXiv:2610.02110, project page https://glassguardproject.github.io/) maps architectural glass from SAM3 masks plus lidar planes and reports 82% pinhole coverage vs at most 61% for the baselines, with 5–17× fewer false voxels. It is a real-robot map layer, not a Humble odometry node, and the HTML names no code repo. Do not install it to answer the corridor question. Record whether KISS-ICP's pose jumps or the occupancy grid drops the pane.
+- [ ] RKO-LIO (`ros-humble-rko-lio`, MIT, https://github.com/PRBonn/rko_lio) only if the failure is a turn the previous scan cannot predict, or a cloud that has gone sparse. Deskew stays off: gz `gpu_lidar` writes no per-point time (https://github.com/PRBonn/rko_lio/issues/23). The 90° quaternion correction does not go into `extrinsicRot`.
+- [ ] Do not rebuild LIO-SAM or retry ORB-SLAM3 inertial on this flat floor. Do not take FAST-LIVO2: upstream is ROS 1, GPLv2, and the Humble port https://github.com/hku-mars/FAST-LIVO2/pull/133 is still an open draft (last push 2026-03-08, mergeable dirty, Livox). The camera earns a job only after the corridor or the glass run shows the lidar is degenerate and the image still has texture.
+
+## In the overnight queue (63 jobs, one sim at a time; results in `local/overnight/REPORT.md`)
 
 ## In the overnight queue (63 jobs, one sim at a time; results in `local/overnight/REPORT.md`)
 - [x] queued: house x3 (RPP, MPPI, nolive), SLAM sweep (lidar / Cartographer / RTAB-Map C / visual+lidar), multi-terrain SLAM, 3D lidar SLAM compare (10 jobs: slam_toolbox 3D, RTAB-Map 3D, +octomap, 3D+camera), explorers, controllers, global planners (4), multi-terrain navigation (RPP/DWB/MPPI on multi_terrain; diff/mecanum/ackermann on multi_terrain_robot_diff), 13 other worlds

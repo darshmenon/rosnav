@@ -406,6 +406,7 @@ class FrontierExplorer(Node):
         self._fail_counts: list[list] = []  # [x, y, count]
         self._blacklisted_visited: list[tuple[float, float]] = []  # visited entries added by blacklisting
         self._forgive_rounds = 0  # times we cleared the failure blacklist instead of finishing
+        self._last_cold_relax = 0.0
         self._suspect_relax_rounds = 0  # times we loosened the hard 'suspicious' reject instead of finishing
         self._current_goal: tuple[float, float] | None = None
         self._current_frontier_meta: dict | None = None
@@ -526,10 +527,12 @@ class FrontierExplorer(Node):
 
     def _note_stuck(self, pos) -> float:
         """Remember where the robot got stuck; return how far to back up (longer each repeat there)."""
+        now = time.monotonic()
+        self._stuck_times = [t for t in getattr(self, '_stuck_times', []) if now - t < 3600.0]
+        self._stuck_times.append(now)
         radius = getattr(self, '_stuck_zone_radius', 0.0)
         if radius <= 0.0 or pos is None:
             return 0.3
-        now = time.monotonic()
         self._stuck_spots = [s for s in self._stuck_spots if s[2] > now]
         self._stuck_spots.append((pos[0], pos[1], now + self._stuck_zone_s))
         repeats = sum(math.hypot(pos[0] - x, pos[1] - y) <= radius for x, y, _ in self._stuck_spots)
@@ -546,6 +549,9 @@ class FrontierExplorer(Node):
             return False
         now, latest = hist[-1]
         if now - hist[0][0] < window:
+            return False
+        # A flat map while the robot was getting stuck is a stall, not a finished map.
+        if any(now - t < window for t in getattr(self, '_stuck_times', [])):
             return False
         old = [a for t, a in hist if now - t >= window]
         return latest - (old[-1] if old else hist[0][1]) < self._plateau_min_gain
@@ -755,6 +761,17 @@ class FrontierExplorer(Node):
                 if self._cold_wait_start is None:
                     self._cold_wait_start = now
                 if now - self._cold_wait_start < 90.0:
+                    if (pick.get('n_suspicious', 0) > 0 and now - self._cold_wait_start >= 8.0
+                            and now - getattr(self, '_last_cold_relax', 0.0) >= 8.0 and self._relax_suspicious()):
+                        # mir100 smoke 2026-12-10: 2 first-view frontiers both hard-rejected as
+                        # suspicious, map stopped growing, 90 s wasted. A tiny first view makes
+                        # every opening look wide vs its clearance: loosen early, not after the wait.
+                        self._last_cold_relax = now
+                        self.get_logger().warn(
+                            f'Cold start: {pick.get("n_suspicious", 0)} frontier(s) hard-rejected as '
+                            f'suspicious ({reason}) — loosening suspicious_frontier_hard_ratio to '
+                            f'{self._suspect_hard_ratio:.0f} (round {self._suspect_relax_rounds}/3).')
+                        return
                     self._cold_start_spin(pos)
                     if now - self._last_status_log >= 10.0:
                         self.get_logger().warn(

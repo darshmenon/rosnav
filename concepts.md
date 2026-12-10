@@ -860,6 +860,8 @@ python3 src/rosnav_bot/scripts/bench_viewpoint_offline.py     # offline comparis
 | `viewpoint_min_new_m2` | 0.2 | ignore goals that would reveal less |
 | `stuck_zone_radius` | 0 (off) | hold back goals near where the robot got stuck; back up further on repeats |
 | `revisit_avoid_radius` | 0 (off) | prefer goals away from places already visited |
+| `plateau_stop_s` | 0 (off) | stop exploring when mapped area stops growing for this long; skipped while any stuck event happened inside the window (stuck stretches look like plateaus); unit-tested, not yet run in a sim |
+| `blacklist_expiry_s` | 0 (off) | let blacklisted goals be tried again after this long |
 
 **Offline** (ideal lidar and driving, no Nav2, 20 candidates; 7 worlds, 8 random starts each, target 90% coverage): `viewpoint` reached the target in 46 of 56 runs, a simplified copy of the `utility` rule in 37. On the 23 starts where every tested variant reached it, goal count was the same (3.9) and distance 23.1 m against 30.1 m.
 

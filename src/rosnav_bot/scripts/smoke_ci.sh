@@ -18,7 +18,7 @@ trap 'domain_kill_all' EXIT
 bench_domain; export ROS_HOME="$OUT_DIR/ros_home"; mkdir -p "$ROS_HOME/log"
 
 setsid ros2 launch rosnav_bot slam_nav.launch.py world_name:="$WORLD" headless:=true rviz:=false \
-    explore:=true >"$OUT_DIR/launch.log" 2>&1 &
+    explore:=true $EXTRA_ARGS >"$OUT_DIR/launch.log" 2>&1 &
 wait_topics /clock /scan /odom || { echo "SMOKE FAIL: stack did not boot (see $OUT_DIR/launch.log)"; exit 1; }
 timeout $((DURATION_S + 60)) ros2 run rosnav_bot benchmark.py --ros-args -p mode:=slam -p label:=smoke \
     -p duration_sec:="$DURATION_S" -p out_dir:="$OUT_DIR" -p use_sim_time:=true >>"$OUT_DIR/launch.log" 2>&1 || true

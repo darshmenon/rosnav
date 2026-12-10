@@ -160,16 +160,22 @@ def test_real_process_is_frozen_then_resumed(tmp_path):
         child.kill(); child.wait()
 
 
+def _wait_state(pid, ok, timeout=8.0):
+    end = time.time() + timeout
+    while time.time() < end and not ok(state(pid)):
+        time.sleep(0.1)
+
+
 def test_cli_ctrl_c_resumes(tmp_path):
     env = dict(os.environ, ROS_DOMAIN_ID=str(_DOM + 3))
     child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)', '__node:=victim2'], env=env)
     try:
         time.sleep(0.4)
         cli = subprocess.Popen([sys.executable, '-m', 'nav2_fault_inject.cli', 'hang', 'victim2', '--for', '30'], cwd=ROOT, env=env)
-        time.sleep(0.8)
+        _wait_state(child.pid, lambda st: st == 'T')         # poll: fixed sleeps flaked under load (gate run, load ~4)
         assert state(child.pid) == 'T'
         cli.send_signal(signal.SIGINT); cli.wait(timeout=10)
-        time.sleep(0.3)
+        _wait_state(child.pid, lambda st: st != 'T')
         assert state(child.pid) != 'T'                       # never left frozen
     finally:
         child.kill(); child.wait()
