@@ -45,7 +45,7 @@
     <visual>
       <origin xyz="0.275 0 0" rpy="0 0 0"/>
       <geometry>
-        <mesh filename="package://rosnav_bot/meshes/husky/visual/base_link.glb" scale="0.55 0.55 0.55"/>
+        <mesh filename="package://rosnav_bot/meshes/husky/visual/base_link.stl" scale="0.55 0.55 0.55"/>
       </geometry>
       <material name="chassis_material">
         <color rgba="0.2 0.2 0.2 1.0"/>
@@ -75,7 +75,7 @@
   <link name="husky_top_chassis">
     <visual>
       <geometry>
-        <mesh filename="package://rosnav_bot/meshes/husky/visual/top_chassis.glb" scale="0.55 0.55 0.55"/>
+        <mesh filename="package://rosnav_bot/meshes/husky/visual/top_chassis.stl" scale="0.55 0.55 0.55"/>
       </geometry>
       <material name="chassis_top_material">
         <color rgba="0.15 0.15 0.15 1.0"/>
@@ -91,7 +91,7 @@
   <link name="husky_top_plate">
     <visual>
       <geometry>
-        <mesh filename="package://rosnav_bot/meshes/husky/visual/top_plate.glb" scale="0.55 0.55 0.55"/>
+        <mesh filename="package://rosnav_bot/meshes/husky/visual/top_plate.stl" scale="0.55 0.55 0.55"/>
       </geometry>
       <material name="chassis_top_material">
         <color rgba="0.15 0.15 0.15 1.0"/>
@@ -107,7 +107,7 @@
   <link name="husky_front_bumper">
     <visual>
       <geometry>
-        <mesh filename="package://rosnav_bot/meshes/husky/visual/bumper.glb" scale="0.55 0.55 0.55"/>
+        <mesh filename="package://rosnav_bot/meshes/husky/visual/bumper.stl" scale="0.55 0.55 0.55"/>
       </geometry>
       <material name="chassis_top_material">
         <color rgba="0.15 0.15 0.15 1.0"/>
@@ -123,7 +123,7 @@
   <link name="husky_rear_bumper">
     <visual>
       <geometry>
-        <mesh filename="package://rosnav_bot/meshes/husky/visual/bumper.glb" scale="0.55 0.55 0.55"/>
+        <mesh filename="package://rosnav_bot/meshes/husky/visual/bumper.stl" scale="0.55 0.55 0.55"/>
       </geometry>
       <material name="chassis_top_material">
         <color rgba="0.15 0.15 0.15 1.0"/>
