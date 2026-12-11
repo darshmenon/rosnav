@@ -260,6 +260,12 @@ class RiskPlanner:
         # overlap of the rollout with a pedestrian sample, ignoring time.
         # plan_radius: the extra 0.15 m disc shrinks when this candidate is not
         # closing on anyone, and never grows past 0.15 m. The crowd does not react.
+        # sigma_scale 1.0 keeps the hand-set schedule for callers that omit it.
+        # compare, eval_social_ppo and replay_ab pass 0.5: that is the measured
+        # operating point (more goals at 8 and 12 pedestrians, more collisions at 12+).
+        # sigma_scale 1.0 keeps the hand-set schedule (callers that omit it do not change).
+        # compare, eval_social_ppo and replay_ab pass 0.5: that is the measured operating
+        # point (higher success at 8 and 12 pedestrians, more collisions from 12 up).
         self.clear_fn, self.ww, self.wall_hard, self.wall_soft = clear_fn, w_wall, wall_hard, wall_soft
         self.h, self.K, self.wr, self.wg, self.ws = horizon_s, samples, w_risk, w_goal, w_soc
         self.wc, self.wp, self.sscale = w_commit, w_prog, sigma_scale
