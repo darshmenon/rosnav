@@ -1,5 +1,53 @@
 
 
+def _common():
+    import importlib.util, os
+    sp = importlib.util.spec_from_file_location('c', os.path.join(os.path.dirname(__file__), '..', 'launch', '_common.py'))
+    c = importlib.util.module_from_spec(sp)
+    sp.loader.exec_module(c)
+    return c
+
+
+def test_optional_filters_stay_out_of_the_default_cmd_topic():
+    import os
+    os.environ.setdefault('ROS_LOG_DIR', os.path.join(os.path.dirname(__file__), '..', '..', '..', 'local', 'test_logs'))
+    os.makedirs(os.environ['ROS_LOG_DIR'], exist_ok=True)
+    c = _common()
+    lane = c.twist_chain_node('lane_keeping.py', 'lane_keeping', 'cmd_vel', 'cmd_vel_lane')
+    adas = c.twist_chain_node('adas_acc.py', 'adas_acc', 'cmd_vel_lane', 'cmd_vel_adas')
+    assert lane.node_executable == 'lane_keeping.py'
+    assert _remap(adas, 'cmd_vel_in') == 'cmd_vel_lane' and _remap(adas, 'cmd_vel_out') == 'cmd_vel_adas'
+    cbf = c.cbf_node('robot1', ['robot2'])
+    assert cbf.node_executable == 'cbf_safety_filter.py'
+    assert _remap(cbf, 'cmd_vel_in') == 'cmd_vel_pre_cbf' and _remap(cbf, 'cmd_vel_out') == 'cmd_vel'
+    door = c.door_zone_node(['robot1', 'robot2'], '[]')
+    assert door.node_executable == 'door_zone_manager.py'
+    assert c.gz_camera_follow('diff_drive') is not None
+
+
+def _remap(node, src):
+    for left, right in node._Node__remappings:
+        if left[0].text == src:
+            return right[0].text
+    raise AssertionError(src)
+
+
+def test_controller_server_listens_on_the_speed_mask_topic():
+    import os
+    root = os.path.join(os.path.dirname(__file__), '..', 'config')
+    checked = 0
+    for name in sorted(os.listdir(root)):
+        if not name.startswith('nav2') or not name.endswith('.yaml') or name == 'nav2_collision_monitor.yaml':
+            continue
+        text = open(os.path.join(root, name)).read()
+        if '/gs/speed_limit' not in text:
+            continue
+        head = text.split('controller_plugins', 1)[0]
+        assert 'speed_limit_topic: "/gs/speed_limit"' in head, name
+        checked += 1
+    assert checked >= 11
+
+
 def test_global_drop_scan_patch_removes_only_the_scan_source():
     import importlib.util, os
     sp = importlib.util.spec_from_file_location('c', os.path.join(os.path.dirname(__file__), '..', 'launch', '_common.py'))
@@ -88,6 +136,25 @@ def test_fleet_rviz_config_map_display_map_keeps_original_and_rejects_bad_value(
     assert not any(d['Class'] == 'rviz_default_plugins/PointCloud2' for d in ds)
     with pytest.raises(ValueError):
         c.fleet_rviz_config(['robot1'], base, map_display='bogus')
+
+
+def test_global_cam_aims_at_the_spawn():
+    import math
+    import os
+    c = _load_common()
+    sx, sy, sz, syaw = 1.0, 2.0, 0.0, 0.4
+    cx, cy, cz, roll, pitch, yaw = c.global_cam_pose(sx, sy, sz, syaw)
+    assert cz == sz + 1.2 and roll == 0.0 and pitch == 0.35
+    assert abs(math.hypot(cx - sx, cy - sy) - math.hypot(1.1, 1.3)) < 1e-9
+    assert abs(math.atan2(sy - cy, sx - cx) - yaw) < 1e-9
+    share = os.path.join(os.path.dirname(__file__), '..')
+    model = c.global_cam_sdf_model(sx, sy, sz, syaw, pkg_share=share)
+    pose = model.find('pose').text.split()
+    assert [round(float(v), 6) for v in pose] == [round(v, 6) for v in (cx, cy, cz, roll, pitch, yaw)]
+    assert model.find('.//sensor').get('type') == 'camera'
+    assert model.find('.//topic').text == 'global_cam/image'
+    text = open(os.path.join(share, 'config', 'gz_bridge_global_cam.yaml')).read()
+    assert '/global_cam/image' in text and '/global_cam/camera_info' in text
 
 
 def test_occupancy_cloud_grid_to_points():

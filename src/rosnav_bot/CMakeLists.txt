@@ -162,6 +162,9 @@ install(
     scripts/gen_privacy_zone_mask.py
     scripts/mapf_gazebo.py
     scripts/cbf_safety_filter.py
+    scripts/door_zone_manager.py
+    scripts/adas_acc.py
+    scripts/lane_keeping.py
     scripts/lidar_ring_time_adapter.py
     scripts/imu_yaw_relay.py
     scripts/world_to_map.py

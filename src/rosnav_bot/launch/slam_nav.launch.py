@@ -352,6 +352,7 @@ def _build_runtime_actions(context, pkg_share: str):
 
     urdf_path = os.path.join(pkg_share, 'urdf', urdf_filename)
     robot_entity_name = robot_name.perform(context)
+    global_cam = _common.truthy(LaunchConfiguration('global_cam').perform(context))
     if spawn_mode == 'baked':
         gazebo_runtime_world_path = _common.baked_robot_world(
             world_path,
@@ -367,6 +368,7 @@ def _build_runtime_actions(context, pkg_share: str):
             lidar3d_vfov_deg=lidar3d_vfov_deg,
             enable_camera=enable_camera,
             enable_rgbd=enable_rgbd,
+            global_cam=global_cam,
         )
     else:
         gazebo_runtime_world_path = world_path
@@ -375,7 +377,10 @@ def _build_runtime_actions(context, pkg_share: str):
 
     gazebo_client = GroupAction(
         condition=UnlessCondition(headless),
-        actions=[_common.gazebo_client_action(pkg_share)],
+        actions=[
+            _common.gazebo_client_action(pkg_share),
+            _common.gz_camera_follow(robot_entity_name),
+        ],
     )
 
     spawn_robot = (
@@ -384,6 +389,25 @@ def _build_runtime_actions(context, pkg_share: str):
         else _common.spawn_robot_node(
             gazebo_world_name, 'robot_description', robot_name, spawn_x, spawn_y, spawn_z, spawn_yaw)
     )
+
+    # Recording overview camera → /global_cam/image. Baked into the temp world when
+    # spawn_mode:=baked; otherwise spawned after Gazebo starts.
+    global_cam_actions = []
+    if global_cam:
+        if spawn_mode != 'baked':
+            global_cam_actions.append(
+                _common.spawn_global_cam_node(
+                    gazebo_world_name, spawn_x, spawn_y, spawn_z, spawn_yaw, pkg_share=pkg_share))
+        global_cam_actions.append(Node(
+            package='ros_gz_bridge',
+            executable='parameter_bridge',
+            name='ros_gz_bridge_global_cam',
+            arguments=['--ros-args', '-p',
+                       f'config_file:={os.path.join(pkg_share, "config", "gz_bridge_global_cam.yaml")}'],
+            output='screen',
+        ))
+        global_cam_actions.append(LogInfo(
+            msg='[slam_nav] global_cam:=true → /global_cam/image (recording overview)'))
 
     bridge_yaml = _common.gz_bridge_yaml(lidar_type, enable_rgbd == 'true')
     bridge_cfg = os.path.join(pkg_share, 'config', bridge_yaml)
@@ -1021,6 +1045,21 @@ def _build_runtime_actions(context, pkg_share: str):
             arguments=['-d', os.path.join(pkg_share, 'rviz', rviz_config_name)],
             output='screen')])
 
+    # ── Optional cmd_vel chain: lane keeping, then adaptive cruise, then the collision monitor.
+    # Both flags default off, so the monitor still reads /cmd_vel.
+    adas_on = _common.truthy(LaunchConfiguration('adas').perform(context))
+    lane_on = _common.truthy(LaunchConfiguration('lane_keep').perform(context))
+    cmd_upstream = 'cmd_vel'
+    twist_filters = []
+    if lane_on:
+        twist_filters.append(_common.twist_chain_node(
+            'lane_keeping.py', 'lane_keeping', cmd_upstream, 'cmd_vel_lane'))
+        cmd_upstream = 'cmd_vel_lane'
+    if adas_on:
+        twist_filters.append(_common.twist_chain_node(
+            'adas_acc.py', 'adas_acc', cmd_upstream, 'cmd_vel_adas'))
+        cmd_upstream = 'cmd_vel_adas'
+
     # ── Safety Layer: Collision Monitor ───────────────────────────────────
     safety = LaunchConfiguration('safety')
     collision_monitor = GroupAction(
@@ -1045,7 +1084,7 @@ def _build_runtime_actions(context, pkg_share: str):
                         'use_sim_time':      True,
                     }],
                     remappings=[
-                        ('cmd_vel_nav', 'cmd_vel'),
+                        ('cmd_vel_nav', cmd_upstream),
                         ('cmd_vel',     'cmd_vel_safe'),
                     ],
                 )]
@@ -1061,7 +1100,7 @@ def _build_runtime_actions(context, pkg_share: str):
         actions=[
             LogInfo(msg='[slam_nav] safety:=false -> relaying /cmd_vel straight to /cmd_vel_safe (no collision monitor)'),
             Node(package='topic_tools', executable='relay', name='cmd_vel_bypass_relay',
-                 output='screen', arguments=['/cmd_vel', '/cmd_vel_safe'],
+                 output='screen', arguments=[f'/{cmd_upstream}', '/cmd_vel_safe'],
                  parameters=[{'use_sim_time': True}]),
         ])
 
@@ -1540,9 +1579,11 @@ def _build_runtime_actions(context, pkg_share: str):
         ros_gz_bridge,
         *extra_bridges,
         *gps_bridges,
+        *global_cam_actions,
         *([points_to_scan] if points_to_scan is not None else []),
         *([terrain_trav] if terrain_trav is not None else []),
         *([cloud_filter] if cloud_filter is not None else []),
+        *twist_filters,
         laser_filter,
         *([scan_quality_gate] if scan_quality_gate is not None else []),
         ekf_filter,
@@ -1852,6 +1893,11 @@ def generate_launch_description():
             name='headless', default_value='false',
             description='Skip Gazebo GUI and RViz (server + nav only)'),
         DeclareLaunchArgument(
+            name='global_cam', default_value='false',
+            description='Bake/spawn a static 3/4 overview camera aimed at the robot '
+                        'spawn and bridge it to /global_cam/image (+ /global_cam/camera_info). '
+                        'For recording AMR demos; off by default (extra render cost).'),
+        DeclareLaunchArgument(
             name='controller', default_value='dwb',
             description='Local controller: "dwb" (default, trajectory rollout), "mppi" '
                         '(nav2_mppi_controller, sampling-based optimization/MPC), or "rpp" '
@@ -1863,6 +1909,12 @@ def generate_launch_description():
             name='drive_type',
             default_value='diff',
             description='Drive base: "diff" (default), "mecanum" (holonomic, 4 driven wheels), or "ackermann" (car-like front steering). Ackermann always uses MPPI params.'),
+        DeclareLaunchArgument(
+            name='lane_keep', default_value='false',
+            description='Ackermann/corridor: lane_keeping.py between /cmd_vel and the collision monitor. Off by default.'),
+        DeclareLaunchArgument(
+            name='adas', default_value='false',
+            description='Ackermann: adas_acc.py (time-gap follow + emergency brake) on the cmd_vel chain. Off by default.'),
         DeclareLaunchArgument(
             name='robot_model',
             default_value='custom',

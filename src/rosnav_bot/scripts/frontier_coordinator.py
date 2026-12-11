@@ -67,7 +67,7 @@ from action_msgs.msg import GoalStatus
 from geometry_msgs.msg import Point, PoseStamped
 from nav_msgs.msg import OccupancyGrid
 from nav2_msgs.action import NavigateToPose
-from std_msgs.msg import ColorRGBA, String
+from std_msgs.msg import Bool, ColorRGBA, String
 
 _MAP_QOS = QoSProfile(
     history=HistoryPolicy.KEEP_LAST,
@@ -309,6 +309,11 @@ class FrontierCoordinator(Node):
             MarkerArray, '/exploration/frontiers', 10)
 
         self.get_logger().info(f'Watching Nav2 servers: {self._robots}')
+        self._door_hold = {r: False for r in self._robots}
+        for r in self._robots:
+            self.create_subscription(
+                Bool, f'/{r}/door_hold',
+                lambda msg, robot=r: self._door_hold.__setitem__(robot, bool(msg.data)), 10)
         self.create_subscription(OccupancyGrid, map_topic, self._map_cb, _MAP_QOS)
         if self._validate_costmap and self._costmap_suffix:
             for r in self._robots:
@@ -368,6 +373,7 @@ class FrontierCoordinator(Node):
             r for r in self._robots
             if self._state[r] == _State.IDLE and r not in robot_positions
         ]
+        held = [r for r in self._robots if getattr(self, '_door_hold', {}).get(r)]
         if elapsed - self._last_assignment_cycle_log >= 10.0:
             costmap_ready = [
                 r for r in self._robots if self._costmaps.get(r) is not None]
@@ -376,14 +382,15 @@ class FrontierCoordinator(Node):
                 f'ready_idle={ready_idle} waiting_nav={waiting_nav} '
                 f'waiting_tf={waiting_tf} costmaps={costmap_ready} '
                 f'visited={len(self._visited)} '
-                f'ok={self._succeeded_goals} fail={self._failed_goals}')
+                f'ok={self._succeeded_goals} fail={self._failed_goals}'
+                + (f' door_hold={held}' if held else ''))
             self._last_assignment_cycle_log = elapsed
 
         now_m = time.monotonic()
         idle = [
             r for r in self._robots
             if self._state[r] == _State.IDLE and self._nav_ready.get(r, False)
-            and now_m >= self._hold_until[r]
+            and now_m >= self._hold_until[r] and r not in held
         ]
         if idle and frontiers:
             for r, goal, pick in self._assign_idle(idle, frontiers, robot_positions):

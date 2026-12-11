@@ -21,7 +21,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 from ament_index_python.packages import get_package_share_directory
-from launch.actions import GroupAction, IncludeLaunchDescription, SetEnvironmentVariable
+from launch.actions import ExecuteProcess, GroupAction, IncludeLaunchDescription, SetEnvironmentVariable, TimerAction
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch_ros.actions import Node
 
@@ -524,10 +524,76 @@ def robot_sdf_from_xacro(pkg_share: str, urdf_path: str, *, namespace='',
     return model
 
 
+def global_cam_pose(spawn_x, spawn_y, spawn_z=0.0, spawn_yaw=0.0):
+    """3/4 overview pose aimed at the robot spawn — good for AMR recording."""
+    import math
+    sx, sy, sz, syaw = float(spawn_x), float(spawn_y), float(spawn_z), float(spawn_yaw)
+    # Camera sits ~1.1 m forward and 1.3 m to the robot's right, ~1.2 m up
+    # (matches the working manual recording pose from skin tests).
+    forward, side, height = 1.1, -1.3, 1.2
+    cx = sx + forward * math.cos(syaw) - side * math.sin(syaw)
+    cy = sy + forward * math.sin(syaw) + side * math.cos(syaw)
+    cz = sz + height
+    # Look toward the robot: yaw at spawn, mild pitch down.
+    look_yaw = math.atan2(sy - cy, sx - cx)
+    pitch = 0.35
+    return cx, cy, cz, 0.0, pitch, look_yaw
+
+
+def global_cam_sdf_model(spawn_x, spawn_y, spawn_z=0.0, spawn_yaw=0.0, pkg_share: str = None):
+    """Build a static global_cam SDF <model> element aimed at the robot spawn."""
+    pkg_share = pkg_share or get_package_share_directory('rosnav_bot')
+    sdf_path = os.path.join(pkg_share, 'models', 'global_cam', 'model.sdf')
+    if not os.path.isfile(sdf_path):
+        # Source-tree fallback when running before install/symlink catches up.
+        src_fallback = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            'models', 'global_cam', 'model.sdf')
+        sdf_path = src_fallback if os.path.isfile(src_fallback) else sdf_path
+    root = ET.parse(sdf_path).getroot()
+    model = root if root.tag == 'model' else root.find('model')
+    if model is None:
+        raise RuntimeError(f'No <model> in {sdf_path}')
+    # Detach from parsed tree so we can append into another document.
+    model = ET.fromstring(ET.tostring(model))
+    cx, cy, cz, roll, pitch, yaw = global_cam_pose(spawn_x, spawn_y, spawn_z, spawn_yaw)
+    pose = model.find('pose')
+    if pose is None:
+        pose = ET.Element('pose')
+        model.insert(0, pose)
+    pose.text = f'{cx} {cy} {cz} {roll} {pitch} {yaw}'
+    return model
+
+
+def spawn_global_cam_node(gazebo_world_name, spawn_x, spawn_y, spawn_z=0.0, spawn_yaw=0.0,
+                          pkg_share: str = None):
+    """Dynamic-spawn path for global_cam when spawn_mode:=dynamic."""
+    pkg_share = pkg_share or get_package_share_directory('rosnav_bot')
+    sdf_path = os.path.join(pkg_share, 'models', 'global_cam', 'model.sdf')
+    cx, cy, cz, roll, pitch, yaw = global_cam_pose(spawn_x, spawn_y, spawn_z, spawn_yaw)
+    # ros_gz_sim create uses degrees for R/P/Y flags.
+    import math
+    return Node(
+        package='ros_gz_sim',
+        executable='create',
+        arguments=[
+            '-world', str(gazebo_world_name),
+            '-file', sdf_path,
+            '-name', 'global_cam',
+            '-x', str(cx), '-y', str(cy), '-z', str(cz),
+            '-R', str(math.degrees(roll)),
+            '-P', str(math.degrees(pitch)),
+            '-Y', str(math.degrees(yaw)),
+        ],
+        output='screen',
+    )
+
+
 def baked_robot_world(world_path: str, pkg_share: str, robot_name: str, x, y, z, yaw,
                       *, urdf_path: str, namespace='', lidar_type='2d',
                       lidar3d_height='0.25', lidar3d_vfov_deg='10',
-                      enable_camera='false', enable_rgbd='false') -> str:
+                      enable_camera='false', enable_rgbd='false',
+                      global_cam: bool = False) -> str:
     """Return a temp world path with the robot model inserted before startup."""
     runtime_dir = tempfile.mkdtemp(prefix='rosnav_baked_world_')
     world_src = os.path.expanduser(world_path)
@@ -555,6 +621,9 @@ def baked_robot_world(world_path: str, pkg_share: str, robot_name: str, x, y, z,
         model.insert(0, pose)
     pose.text = f'{x} {y} {z} 0 0 {yaw}'
     world.append(model)
+
+    if global_cam:
+        world.append(global_cam_sdf_model(x, y, z, yaw, pkg_share=pkg_share))
 
     # Some world files rely on relative model paths; keep the generated file
     # near a copy of the original as a conservative fallback for those paths.
@@ -706,6 +775,113 @@ def cloud_filter_node(namespace: str = '', *, voxel_size=0.10, min_range=0.3, ma
             'z_min': float(z_min), 'z_max': float(z_max), 'ground_z': float(ground_z), 'min_pts': int(min_pts),
         }],
         remappings=[('cloud_in', f'{prefix}/points'), ('cloud_out', f'{prefix}/points_filtered')],
+    )
+
+
+def gz_camera_follow(entity: str, period: float = 4.0):
+    """Point the Gazebo GUI camera at `entity`. The track topic resets on every launch."""
+    payload = (
+        'track_mode: FOLLOW, '
+        f'follow_target: {{name: "{entity}"}}, '
+        'follow_offset: {x: -4, z: 2.5}, follow_pgain: 0.5, track_pgain: 0.5'
+    )
+    return TimerAction(period=period, actions=[ExecuteProcess(
+        cmd=['gz', 'topic', '-t', '/gui/track', '-m', 'gz.msgs.CameraTrack', '-p', payload],
+        output='screen')])
+
+
+def twist_chain_node(executable: str, name: str, cmd_in: str, cmd_out: str):
+    """cmd_vel filter (adas_acc.py / lane_keeping.py). Topics are absolute so a namespaced node is not required."""
+    return Node(
+        package='rosnav_bot', executable=executable, name=name, output='screen',
+        parameters=[{'use_sim_time': True}],
+        remappings=[('cmd_vel_in', cmd_in), ('cmd_vel_out', cmd_out)],
+    )
+
+
+def cbf_node(namespace: str, neighbors):
+    """Per-robot CBF between the velocity smoother (cmd_vel_pre_cbf) and /<ns>/cmd_vel."""
+    return Node(
+        package='rosnav_bot', executable='cbf_safety_filter.py', name='cbf_safety_filter',
+        namespace=namespace, output='screen',
+        parameters=[{
+            'use_sim_time': True,
+            'self_ns': namespace,
+            'neighbors': list(neighbors),
+        }],
+        remappings=[
+            ('cmd_vel_in', 'cmd_vel_pre_cbf'),
+            ('cmd_vel_out', 'cmd_vel'),
+            ('tf', '/tf'),
+            ('tf_static', '/tf_static'),
+        ],
+    )
+
+
+def door_zone_node(robots, zones_json: str):
+    return Node(
+        package='rosnav_bot', executable='door_zone_manager.py', name='door_zone_manager',
+        output='screen',
+        parameters=[{
+            'use_sim_time': True,
+            'robots': list(robots),
+            'zones_json': zones_json,
+        }],
+        remappings=[('tf', '/tf'), ('tf_static', '/tf_static')],
+    )
+
+
+def gz_camera_follow(entity: str, period: float = 4.0):
+    """Tell the Gazebo GUI to follow `entity`. The track topic resets on every relaunch."""
+    payload = (
+        'track_mode: FOLLOW, '
+        f'follow_target: {{name: "{entity}"}}, '
+        'follow_offset: {x: -4, z: 2.5}, follow_pgain: 0.5, track_pgain: 0.5'
+    )
+    return TimerAction(period=period, actions=[ExecuteProcess(
+        cmd=['gz', 'topic', '-t', '/gui/track', '-m', 'gz.msgs.CameraTrack', '-p', payload],
+        output='screen')])
+
+
+def twist_chain_node(executable: str, name: str, cmd_in: str, cmd_out: str):
+    """cmd_vel filter (adas_acc.py or lane_keeping.py). Topics are absolute-or-relative names."""
+    return Node(
+        package='rosnav_bot', executable=executable, name=name, output='screen',
+        parameters=[{'use_sim_time': True}],
+        remappings=[('cmd_vel_in', cmd_in), ('cmd_vel_out', cmd_out)],
+    )
+
+
+def cbf_node(namespace: str, neighbors):
+    """Per-robot CBF between the velocity smoother and /<ns>/cmd_vel. Off unless the launch asks."""
+    return Node(
+        package='rosnav_bot', executable='cbf_safety_filter.py', name='cbf_safety_filter',
+        namespace=namespace, output='screen',
+        parameters=[{
+            'use_sim_time': True,
+            'self_ns': namespace,
+            'neighbors': list(neighbors),
+        }],
+        remappings=[
+            ('cmd_vel_in', 'cmd_vel_pre_cbf'),
+            ('cmd_vel_out', 'cmd_vel'),
+            ('tf', '/tf'),
+            ('tf_static', '/tf_static'),
+        ],
+    )
+
+
+def door_zone_node(robots, zones_json: str):
+    """One fleet node. Publishes /<ns>/door_hold and /<ns>/door_speed_limit. Off unless the launch asks."""
+    return Node(
+        package='rosnav_bot', executable='door_zone_manager.py', name='door_zone_manager',
+        output='screen',
+        parameters=[{
+            'use_sim_time': True,
+            'robots': list(robots),
+            'zones_json': zones_json,
+        }],
+        remappings=[('tf', '/tf'), ('tf_static', '/tf_static')],
     )
 
 

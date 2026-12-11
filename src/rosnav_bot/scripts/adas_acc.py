@@ -9,7 +9,7 @@ limits the forward speed of `cmd_vel_in` -> `cmd_vel_out`:
 Steering (angular.z) passes through untouched. Parameters: v_set (0.6), t_gap (1.5), d0 (0.8), k_gap (0.6),
 ttc_brake (1.2), d_stop (0.5), front_deg (15), max_decel (1.5 m/s^2).
   ros2 run rosnav_bot adas_acc.py --ros-args -r cmd_vel_in:=/cmd_vel_nav -r cmd_vel_out:=/cmd_vel
-Not wired into launch files; unit-tested offline (python3 adas_acc.py --selftest).
+Off unless slam_nav.launch.py adas:=true, which places it on the cmd_vel chain ahead of the collision monitor. Unit-tested offline (python3 adas_acc.py --selftest).
 """
 import math
 import sys

@@ -432,6 +432,7 @@ def _make_robot_params(
     local_scan_cloud: bool = False,
     global_scan: bool = False,
     static_global: bool = False,
+    door_speed_topic: str | None = None,
 ) -> str:
     """Return a namespaced-for-this-robot copy of a nav2 params file as a temp-file path.
 
@@ -489,6 +490,11 @@ def _make_robot_params(
             print(f'[nav2_params] {robot_ns}: decentral -> global costmap obstacle sources cleared')
         except (KeyError, TypeError):
             pass
+    if door_speed_topic:
+        # Absolute  /gs/speed_limit is the mask topic. A door hold is per robot, so the controller
+        # listens on the relative name, which resolves to /<ns>/door_speed_limit.
+        params.setdefault('controller_server', {}).setdefault('ros__parameters', {})[
+            'speed_limit_topic'] = door_speed_topic
     _inject_sim_time(params)
     content = yaml.safe_dump(params, sort_keys=False)
     tmp = tempfile.NamedTemporaryFile(
@@ -712,6 +718,9 @@ def _build_all(context, pkg_share: str):
     merge_scans  = _truthy(LaunchConfiguration('merge_scans').perform(context))
     follow       = _truthy(LaunchConfiguration('follow').perform(context))
     follow_spacing = float(LaunchConfiguration('follow_spacing').perform(context))
+    door_zones = _truthy(LaunchConfiguration('door_zones').perform(context))
+    door_zones_json = LaunchConfiguration('door_zones_json').perform(context)
+    cbf = _truthy(LaunchConfiguration('cbf').perform(context))
     slam_mode = LaunchConfiguration('slam_mode').perform(context).strip().lower()
     collab_loop_closure = _truthy(LaunchConfiguration('collab_loop_closure').perform(context))
     frontier_detector = LaunchConfiguration('frontier_detector').perform(context).strip()
@@ -864,6 +873,7 @@ def _build_all(context, pkg_share: str):
     actions.append(_common.gazebo_server_action(world_path, pkg_share))
     if not headless:
         actions.append(_common.gazebo_client_action(pkg_share))
+        actions.append(_common.gz_camera_follow(robots[0]['name']))
 
     # Bridge the Gazebo clock exactly once.
     # Multiple /clock bridges can race and produce backward time jumps.
@@ -1030,7 +1040,8 @@ def _build_all(context, pkg_share: str):
         nav_map_topic = '/map_merged' if explore and slam_mode == 'multi' else '/map'
         robot_params = _make_robot_params(r_template, ns, pkg_share, initial_pose, nav_map_topic,
                                           local_scan_cloud=local_scan_cloud, global_scan=global_scan,
-                                          static_global=(profile['controller'] == 'decentral'))
+                                          static_global=(profile['controller'] == 'decentral'),
+                                          door_speed_topic=('door_speed_limit' if door_zones else None))
         actions.append(LogInfo(msg=f'[multi_robot] {ns}: global_scan={global_scan}; nav2 params -> {robot_params} (map_topic={nav_map_topic})'))
 
         # Robot State Publisher — frame_prefix + namespace arg makes TF frames unique per robot
@@ -1170,10 +1181,15 @@ def _build_all(context, pkg_share: str):
                                    'swarm': decentral_swarm, 'swarm_leader': decentral_swarm_leader,
                                   'record_path': (f'{decentral_record_dir}/{ns}_ticks.jsonl' if decentral_record_dir else '')}],
                      remappings=[('tf', '/tf'), ('tf_static', '/tf_static')])]
+        if cbf and len(robots) > 1:
+            nav2_args['smoother_cmd_vel'] = 'cmd_vel_pre_cbf'
         nav2 = IncludeLaunchDescription(
             PythonLaunchDescriptionSource(
                 os.path.join(pkg_share, 'launch', 'nav2_navigation_global_tf.launch.py')),
             launch_arguments=nav2_args.items())
+        if cbf and len(robots) > 1:
+            others = [r['name'] for r in robots if r['name'] != ns]
+            docking_actions.append(_common.cbf_node(ns, others))
 
         if slam_algo == 'vslam':
             if rtabmap_db.endswith('.db'):
@@ -1363,6 +1379,15 @@ def _build_all(context, pkg_share: str):
                                   'spacing': follow_spacing}])]))
     elif follow:
         actions.append(LogInfo(msg='[multi_robot] follow:=true needs robot_count >= 2 — ignored'))
+
+    if door_zones:
+        actions.append(LogInfo(msg=f'[multi_robot] door_zones:=true — one robot at a time, '
+                                    f'hold publishes /<ns>/door_hold and /<ns>/door_speed_limit'))
+        actions.append(_common.door_zone_node([r['name'] for r in robots], door_zones_json))
+    if cbf and len(robots) < 2:
+        actions.append(LogInfo(msg='[multi_robot] cbf:=true needs robot_count >= 2 — ignored'))
+    elif cbf:
+        actions.append(LogInfo(msg='[multi_robot] cbf:=true — velocity smoother -> cbf_safety_filter -> /<ns>/cmd_vel'))
 
     # ── Exploration (explore mode only) ───────────────────────────────────────
     robot_ns_list = ','.join(r['name'] for r in robots)
@@ -1733,6 +1758,18 @@ def generate_launch_description():
             description='true = convoy mode: robot2..N trail robot1 (leader) at `follow_spacing` m '
                         'via leader_follower.py. Use with explore:=false; drive robot1 with teleop '
                         '(/robot1/cmd_vel) or its own Nav2 goals.'),
+        DeclareLaunchArgument(
+            'door_zones', default_value='false',
+            description='Start door_zone_manager.py. Held robots get a 0.001 m/s speed cap and the '
+                        'frontier coordinator will not give them a new goal. Off by default.'),
+        DeclareLaunchArgument(
+            'door_zones_json',
+            default_value='[{"name":"living_door","x":-4.75,"y":1.5,"r":0.8,"approach":2.5}]',
+            description='Door zones for door_zones:=true. Default is the house living-room doorway.'),
+        DeclareLaunchArgument(
+            'cbf', default_value='false',
+            description='Per-robot cbf_safety_filter.py between the velocity smoother and /<ns>/cmd_vel. '
+                        'Off by default. Needs robot_count >= 2.'),
         DeclareLaunchArgument(
             'follow_spacing', default_value='1.0',
             description='Path distance in metres between consecutive robots when follow:=true.'),

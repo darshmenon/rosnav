@@ -82,6 +82,10 @@ def generate_launch_description():
     declare_controller_cmd_vel_cmd = DeclareLaunchArgument(
         'controller_cmd_vel', default_value='cmd_vel_nav',
         description='Topic controller_server publishes its velocity on')
+    # Default cmd_vel keeps the smoother on the wheels. cbf:=true points this at cmd_vel_pre_cbf.
+    declare_smoother_cmd_vel_cmd = DeclareLaunchArgument(
+        'smoother_cmd_vel', default_value='cmd_vel',
+        description='Topic the velocity smoother publishes. cbf:=true uses cmd_vel_pre_cbf.')
 
     load_nodes = GroupAction(
         condition=IfCondition(PythonExpression(['not ', use_composition])),
@@ -162,7 +166,8 @@ def generate_launch_description():
                 respawn_delay=2.0,
                 parameters=[configured_params],
                 arguments=['--ros-args', '--log-level', log_level],
-                remappings=[('cmd_vel', 'cmd_vel_nav'), ('cmd_vel_smoothed', 'cmd_vel')],
+                remappings=[('cmd_vel', 'cmd_vel_nav'),
+                            ('cmd_vel_smoothed', LaunchConfiguration('smoother_cmd_vel'))],
             ),
             Node(
                 package='nav2_lifecycle_manager',
@@ -230,7 +235,8 @@ def generate_launch_description():
                 plugin='nav2_velocity_smoother::VelocitySmoother',
                 name='velocity_smoother',
                 parameters=[configured_params],
-                remappings=[('cmd_vel', 'cmd_vel_nav'), ('cmd_vel_smoothed', 'cmd_vel')],
+                remappings=[('cmd_vel', 'cmd_vel_nav'),
+                            ('cmd_vel_smoothed', LaunchConfiguration('smoother_cmd_vel'))],
             ),
             ComposableNode(
                 package='nav2_lifecycle_manager',
@@ -256,6 +262,7 @@ def generate_launch_description():
     ld.add_action(declare_use_respawn_cmd)
     ld.add_action(declare_log_level_cmd)
     ld.add_action(declare_controller_cmd_vel_cmd)
+    ld.add_action(declare_smoother_cmd_vel_cmd)
     ld.add_action(load_nodes)
     ld.add_action(load_composable_nodes)
     return ld

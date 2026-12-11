@@ -11,7 +11,7 @@ Solved as a small QP by sequential projection onto each half-space.
 
 Parameters: self_ns, neighbors (list of namespaces), safe_dist (0.8), alpha (1.0), look (0.25),
             max_v (0.5), max_w (1.5)
-Not wired into the launch files yet; remap Nav2's cmd_vel into `cmd_vel_in` to use it.
+Off unless multi_robot.launch.py cbf:=true, which points the velocity smoother at cmd_vel_pre_cbf and this node writes /<ns>/cmd_vel.
   ros2 run rosnav_bot cbf_safety_filter.py --ros-args -p self_ns:=robot1 -p neighbors:="['robot2','robot3']" \\
       -r cmd_vel_in:=/robot1/cmd_vel_nav -r cmd_vel_out:=/robot1/cmd_vel
 """

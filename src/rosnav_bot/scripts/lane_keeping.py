@@ -5,7 +5,7 @@ lane_keeping.py — keep the robot centred in a lane / corridor from the lidar (
 Fits a line to the scan points on each side (|y| < side_max), gives the lateral offset e from the lane centre and the
 heading error psi, and sets angular.z = k_psi*psi + atan(k_e*e / (v + v0)) (clamped). Forward speed passes through.
 `cmd_vel_in` -> `cmd_vel_out`. Parameters: k_psi 1.5, k_e 1.2, v0 0.2, max_w 1.0, side_max 2.0, x_max 3.0, min_pts 8.
-Not wired into launch files. Offline test: python3 lane_keeping.py --selftest
+Off unless slam_nav.launch.py lane_keep:=true, which places it on the cmd_vel chain ahead of the collision monitor. Offline test: python3 lane_keeping.py --selftest
 """
 import math
 import sys
