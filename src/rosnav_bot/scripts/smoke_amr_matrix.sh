@@ -98,7 +98,7 @@ print(math.hypot(float(a[0])-float(b[0]), float(a[1])-float(b[1])))" "$1" "$2"
 
 run_one() {
   local name="$1" drive="$2" model="$3" extra="$4"
-  local domain=$((200 + (RANDOM % 500) + (SECONDS % 97)))
+  local domain=$((100 + (RANDOM % 100) + (SECONDS % 32)))   # DDS caps domain ids at 232
   local part="amr_${name}_${domain}_$$"
   local log="$LOG_DIR/${name}.log"
   local pass=1
