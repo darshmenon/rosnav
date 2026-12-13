@@ -79,9 +79,7 @@ What sets it apart is how it is checked. Results are scored against simulator gr
 
 ## 1. Install
 
-One launch → Gazebo + SLAM/Nav2 + RViz. Scale to a fleet with one arg. Humble/Jazzy params auto-selected from `$ROS_DISTRO`.
-
-Deep dive → [`concepts.md`](concepts.md) · launch args → `ros2 launch rosnav_bot <file> --show-args`
+Humble/Jazzy params are picked from `$ROS_DISTRO`. Deep dive: [`concepts.md`](concepts.md) · launch args: `ros2 launch rosnav_bot <file> --show-args`
 
 ```bash
 # Ubuntu 22.04 / Humble — use jazzy on 24.04
@@ -261,12 +259,7 @@ docker compose up orb_slam3    # separate terminal
 | `cslam` | Swarm-SLAM | 3D lidar (fleet) | Native (`link_third_party.sh --cslam`) |
 | `orbslam3` | ORB-SLAM3 | RGB-D | Tracker: Docker sidecar / bare-metal (`docker/orb_slam3/`); grid: native bridge node |
 
-In RViz (`slam_explore.rviz`): "Local Plan" shows whichever controller's selected
-path; enable "MPPI Candidate Trajectories" (off by default) when `controller:=mppi`
-to see the sampled velocity rollouts it's scoring; "SLAM Pose Graph" shows
-slam_toolbox's nodes + loop-closure constraints live; "Fused Odom (EKF/UKF)" vs
-"Wheel Odom (raw)" (off by default) lets you watch the localization filter correct
-drift, with its position-covariance ellipse on.
+RViz (`slam_explore.rviz`) layers: "Local Plan" (active controller's path), "MPPI Candidate Trajectories" (off by default, `controller:=mppi`), "SLAM Pose Graph" (nodes + loop closures), and "Fused Odom" vs "Wheel Odom (raw)" (off by default) to watch the filter correct drift.
 
 Route Server lanes (cafe): `route_graph:=auto`; make a graph for any map with `scripts/map_to_route_graph.py` (see concepts.md).
 
@@ -287,7 +280,7 @@ Reactive vs predictive vs risk planners, 15 seeds, 4–24 pedestrians: the risk 
 | <img src="images/decentral_nav/swap_mppi_prior.gif" width="250"> | <img src="images/decentral_nav/corridor_mppi_prior.gif" width="250"> | <img src="images/decentral_nav/crowd_vo.gif" width="250"> |
 | `mppi_prior` · 15.7 s · 0 collisions | `mppi_prior` · 38.9 s · 0 collisions | `vo` · 24.0 s · 0 collisions |
 
-*8 robots swapping places (`mppi_prior`), passing through a 1.5 m corridor (`mppi_prior`), and crossing a pedestrian hall (`vo`); trails = recent path, stars = goals, orange rings = pedestrian personal space. No central planner: sampled velocity obstacle (`vo`) and MPPI with a velocity-obstacle prior + yield rule (`mppi_prior`) beat plain goal-seeking, which collides 19 times per run in the swap. Centralized PP/ECBS stays more reliable on random grids. Run: `python3 src/rosnav_bot/scripts/decentral_nav_sim.py bench` — tables and details in [concepts.md](concepts.md).*
+*Trails = recent path, stars = goals, orange rings = pedestrian personal space. No central planner: sampled velocity obstacle (`vo`) and MPPI with a velocity-obstacle prior + yield rule (`mppi_prior`) beat plain goal-seeking, which collides 19 times per run in the swap. Centralized PP/ECBS stays more reliable on random grids. Run: `python3 src/rosnav_bot/scripts/decentral_nav_sim.py bench` (details in [concepts.md](concepts.md)).*
 
 ---
 
@@ -358,12 +351,7 @@ Needs GTK-enabled OpenCV for the viewer windows, see `docker/orb_slam3/params/ro
 
 ### Benchmarks
 
-**Controller / localization-filter / SLAM-mode:** `benchmark.py mode:=nav|accuracy|slam` + `mode:=report` compares any of the
-above numerically and writes a self-contained HTML dashboard. Local chart
-generation is available from the reporting scripts but is intentionally kept
-out of this README — see concepts.md §3/§6b/§7 for the full run/compare
-walkthrough (controller: dwb/mppi/rpp via `mode:=nav`; EKF/UKF via
-`mode:=accuracy`; slam_toolbox_mode via `mode:=slam`).
+**Controller / filter / SLAM mode:** `benchmark.py mode:=nav|accuracy|slam` + `mode:=report` compares them and writes an HTML dashboard (controllers via `nav`, EKF/UKF via `accuracy`, `slam_toolbox_mode` via `slam`). Walkthrough in concepts.md §3/§6b/§7.
 
 **SLAM backends (headless compare)**
 
@@ -466,7 +454,7 @@ ros2 launch rosnav_bot multi_robot.launch.py robot_model:=husky
 | Special | `empty` · `warehouse_depot` (`scripts/download_depot_model.sh` if needed) |
 | Terrain-friction benchmark | `multi_terrain_robot_diff` — 4 zones (concrete/asphalt/gravel/low-friction tile), see §36-37 in concepts.md |
 | Coverage sanity target | `coverage_100` — single bounded 11m x 9m room, no internal walls/furniture; see coverage-plateau finding below |
-| No map yet | `outdoor` `multi_terrain` — use `explore:=true` |
+| No map yet | `outdoor` — use `explore:=true` |
 
 ```bash
 ros2 launch rosnav_bot slam_nav.launch.py world_name:=warehouse explore:=true
@@ -489,35 +477,22 @@ ros2 launch rosnav_bot slam_nav.launch.py world_name:=multi_terrain_robot_diff e
     terrain_live_camera:=true
 ```
 
-**Known finding — `explore_lite` coverage plateau on a large open room:** on `coverage_100`
-(single bounded room, no internal walls), `explore_lite` reliably plateaus around
-55-60% map coverage and stops making progress well before the room is fully mapped,
-even though a large contiguous unknown region remains inside the walls with a clear
-free/unknown frontier boundary around it. Screenshots below are from the final stages
-of exploration, with the robot near one local frontier cluster instead of the large
-remaining region:
+### Outdoor & uneven terrain
 
 ```bash
-ros2 launch rosnav_bot slam_nav.launch.py world_name:=coverage_100 explore:=true
+ros2 launch rosnav_bot slam_nav.launch.py world_name:=rough_terrain lidar_type:=3d slam_algo:=3d
+
+# send goals (map-frame x,y pairs)
+ros2 run rosnav_bot nav_waypoints.py --ros-args -p use_sim_time:=true -p points:="[3.0,0.0, 6.0,0.0]"
 ```
 
-<table align="center">
-  <tr>
-    <td align="center"><b>Initial — just the first scan sweep</b></td>
-    <td align="center"><b>Full room — large gray region still unknown</b></td>
-    <td align="center"><b>Close-up — final stage of exploration</b></td>
-  </tr>
-  <tr>
-    <td><img src="images/coverage_100_explore_plateau_initial.png" alt="explore_lite on coverage_100, initial state right after the first scan sweep" width="220"/></td>
-    <td><img src="images/coverage_100_explore_plateau_overview.png" alt="explore_lite coverage plateau on coverage_100, full room view" width="220"/></td>
-    <td><img src="images/coverage_100_explore_plateau_closeup.png" alt="explore_lite coverage plateau on coverage_100, close-up on the stuck robot" width="220"/></td>
-  </tr>
-</table>
+<p align="center"><img src="images/rough_terrain_nav_viz.gif" alt="Navigation over hills: map, plan and trail beside the local costmap" width="620"></p>
 
-`explorer:=builtin` (`frontier_coordinator.py`/`frontier_explorer.py`) does no better on
-this world — it stops even earlier (~10% coverage), logging every candidate frontier as
-`unreachable`/`failed`. Not yet root-caused; tracked as an open issue rather than tuned
-around.
+*Navigation view on `rough_terrain`.*
+
+<p align="center"><img src="images/rough_terrain_3d.png" alt="3D render of the rough_terrain heightmap" width="560"></p>
+
+*The `rough_terrain` world in 3D.*
 
 ---
 
@@ -600,7 +575,6 @@ ros2 run rosnav_bot cbf_safety_filter.py --ros-args -p self_ns:=robot1 -p neighb
 **Multi-robot allocation (offline, synthetic):** with the coordinator's own `utility` scorer on random scenarios, `allocation:=hungarian` cut assigned travel distance by 3.8% to 36.8% against greedy for about the same frontier size, with no duplicate goals. Not a robot run ([details](concepts.md#hungarian-vs-greedy-offline-benchmark-2026-11-23)).
 
 ```bash
-ros2 launch rosnav_bot slam_nav.launch.py world_name:=hospital explore:=true
 ros2 launch rosnav_bot multi_robot.launch.py robot_count:=2
 ros2 launch rosnav_bot multi_robot.launch.py fleet_mgmt:=true
 ros2 launch rosnav_bot multi_robot.launch.py slam_mode:=multi      # → /map_merged, drift-corrected via collab_loop_closure
@@ -608,11 +582,8 @@ ros2 launch rosnav_bot multi_robot.launch.py slam_mode:=multi collab_loop_closur
 ros2 launch rosnav_bot multi_robot.launch.py slam_mode:=multi lidar_type:=3d slam_algo:=3d rviz:=true  # RTAB-Map 3D SLAM, view cloud_map in RViz
 ros2 launch rosnav_bot multi_robot.launch.py merge_scans:=true     # → /map_fused
 
-# Convoy: robot2..N trail robot1 along its path (gap widens with speed; next robot takes over if the leader dies)
-ros2 launch rosnav_bot multi_robot.launch.py robot_count:=3 explore:=false follow:=true follow_spacing:=1.0
-ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args -r cmd_vel:=/robot1/cmd_vel   # drive the leader
+# Convoy (follow:=true): see 6b above
 
-ros2 launch rosnav_bot slam_nav.launch.py world_name:=hospital safety:=true
 ros2 run rosnav_bot mission_server.py patrol robot1 1,2,0 3,4,90
 ros2 run rosnav_bot coverage_planner.py
 ```
