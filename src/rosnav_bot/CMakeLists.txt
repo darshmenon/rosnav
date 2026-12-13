@@ -133,6 +133,16 @@ install(
     scripts/ply_to_layered_costmap.py
     scripts/localization_accuracy_bench.py
     scripts/scripted_drive.py
+    scripts/headless_multicam_record.py
+    scripts/nav_terrain_viz.py
+    scripts/nav_goal_bench.py
+    scripts/nav_waypoints.py
+    scripts/gz_pose_log.py
+    scripts/gt_waypoint_drive.py
+    scripts/lidar3d_live_viz.py
+    scripts/gen_ramp_world.py
+    scripts/cloud_map_builder.py
+    scripts/render_terrain_3d.py
     scripts/pointcloud_filter.py
     scripts/slam_accuracy_monitor.py
     scripts/slam_debug_monitor.py

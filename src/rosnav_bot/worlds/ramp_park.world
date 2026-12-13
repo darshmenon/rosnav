@@ -1,0 +1,856 @@
+<?xml version="1.0" ?>
+<sdf version="1.8">
+  <world name="ramp_park">
+    <physics name='4ms' type='ignored'>
+      <max_step_size>0.004</max_step_size>
+      <real_time_factor>1</real_time_factor>
+    </physics>
+    <plugin filename="ignition-gazebo-physics-system" name="ignition::gazebo::systems::Physics"/>
+    <plugin filename="ignition-gazebo-user-commands-system" name="ignition::gazebo::systems::UserCommands"/>
+    <plugin filename="ignition-gazebo-scene-broadcaster-system" name="ignition::gazebo::systems::SceneBroadcaster"/>
+    <plugin filename="ignition-gazebo-sensors-system" name="ignition::gazebo::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin filename="ignition-gazebo-contact-system" name="ignition::gazebo::systems::Contact"/>
+    <plugin filename="ignition-gazebo-imu-system" name="ignition::gazebo::systems::Imu"/>
+    <light type="directional" name="sun">
+      <cast_shadows>true</cast_shadows>
+      <pose>0 0 10 0 0 0</pose>
+      <diffuse>0.8 0.8 0.8 1</diffuse>
+      <specular>0.2 0.2 0.2 1</specular>
+      <direction>-0.5 0.1 -0.9</direction>
+    </light>
+    <model name="ground_plane">
+      <static>true</static>
+      <link name="link">
+        <collision name="collision">
+          <geometry><plane><normal>0 0 1</normal><size>200 200</size></plane></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface>
+        </collision>
+        <visual name="visual">
+          <geometry><plane><normal>0 0 1</normal><size>200 200</size></plane></geometry>
+          <material><ambient>0.8 0.8 0.8 1</ambient><diffuse>0.8 0.8 0.8 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="hill_6deg"><static>true</static>
+      <link name="link">
+        <collision name="c0"><pose>0.2566 -4.200 -0.1213 0 -0.01430 0</pose>
+          <geometry><box><size>0.5298 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v0"><pose>0.2566 -4.200 -0.1213 0 -0.01430 0</pose>
+          <geometry><box><size>0.5298 3.0 0.25</size></box></geometry>
+          <material><ambient>0.6 0.7 0.6 1</ambient><diffuse>0.6 0.7 0.6 1</diffuse></material></visual>
+        <collision name="c1"><pose>0.7695 -4.200 -0.1074 0 -0.04002 0</pose>
+          <geometry><box><size>0.5301 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v1"><pose>0.7695 -4.200 -0.1074 0 -0.04002 0</pose>
+          <geometry><box><size>0.5301 3.0 0.25</size></box></geometry>
+          <material><ambient>0.6 0.7 0.6 1</ambient><diffuse>0.6 0.7 0.6 1</diffuse></material></visual>
+        <collision name="c2"><pose>1.2819 -4.200 -0.0814 0 -0.06141 0</pose>
+          <geometry><box><size>0.5307 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v2"><pose>1.2819 -4.200 -0.0814 0 -0.06141 0</pose>
+          <geometry><box><size>0.5307 3.0 0.25</size></box></geometry>
+          <material><ambient>0.6 0.7 0.6 1</ambient><diffuse>0.6 0.7 0.6 1</diffuse></material></visual>
+        <collision name="c3"><pose>1.7937 -4.200 -0.0455 0 -0.07849 0</pose>
+          <geometry><box><size>0.5313 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v3"><pose>1.7937 -4.200 -0.0455 0 -0.07849 0</pose>
+          <geometry><box><size>0.5313 3.0 0.25</size></box></geometry>
+          <material><ambient>0.6 0.7 0.6 1</ambient><diffuse>0.6 0.7 0.6 1</diffuse></material></visual>
+        <collision name="c4"><pose>2.3050 -4.200 -0.0020 0 -0.09127 0</pose>
+          <geometry><box><size>0.5318 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v4"><pose>2.3050 -4.200 -0.0020 0 -0.09127 0</pose>
+          <geometry><box><size>0.5318 3.0 0.25</size></box></geometry>
+          <material><ambient>0.6 0.7 0.6 1</ambient><diffuse>0.6 0.7 0.6 1</diffuse></material></visual>
+        <collision name="c5"><pose>2.8158 -4.200 0.0469 0 -0.09977 0</pose>
+          <geometry><box><size>0.5322 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v5"><pose>2.8158 -4.200 0.0469 0 -0.09977 0</pose>
+          <geometry><box><size>0.5322 3.0 0.25</size></box></geometry>
+          <material><ambient>0.6 0.7 0.6 1</ambient><diffuse>0.6 0.7 0.6 1</diffuse></material></visual>
+        <collision name="c6"><pose>3.3260 -4.200 0.0991 0 -0.10401 0</pose>
+          <geometry><box><size>0.5325 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v6"><pose>3.3260 -4.200 0.0991 0 -0.10401 0</pose>
+          <geometry><box><size>0.5325 3.0 0.25</size></box></geometry>
+          <material><ambient>0.6 0.7 0.6 1</ambient><diffuse>0.6 0.7 0.6 1</diffuse></material></visual>
+        <collision name="c7"><pose>3.8357 -4.200 0.1523 0 -0.10401 0</pose>
+          <geometry><box><size>0.5325 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v7"><pose>3.8357 -4.200 0.1523 0 -0.10401 0</pose>
+          <geometry><box><size>0.5325 3.0 0.25</size></box></geometry>
+          <material><ambient>0.6 0.7 0.6 1</ambient><diffuse>0.6 0.7 0.6 1</diffuse></material></visual>
+        <collision name="c8"><pose>4.3449 -4.200 0.2043 0 -0.09977 0</pose>
+          <geometry><box><size>0.5322 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v8"><pose>4.3449 -4.200 0.2043 0 -0.09977 0</pose>
+          <geometry><box><size>0.5322 3.0 0.25</size></box></geometry>
+          <material><ambient>0.6 0.7 0.6 1</ambient><diffuse>0.6 0.7 0.6 1</diffuse></material></visual>
+        <collision name="c9"><pose>4.8535 -4.200 0.2531 0 -0.09127 0</pose>
+          <geometry><box><size>0.5318 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v9"><pose>4.8535 -4.200 0.2531 0 -0.09127 0</pose>
+          <geometry><box><size>0.5318 3.0 0.25</size></box></geometry>
+          <material><ambient>0.6 0.7 0.6 1</ambient><diffuse>0.6 0.7 0.6 1</diffuse></material></visual>
+        <collision name="c10"><pose>5.3616 -4.200 0.2963 0 -0.07849 0</pose>
+          <geometry><box><size>0.5313 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v10"><pose>5.3616 -4.200 0.2963 0 -0.07849 0</pose>
+          <geometry><box><size>0.5313 3.0 0.25</size></box></geometry>
+          <material><ambient>0.6 0.7 0.6 1</ambient><diffuse>0.6 0.7 0.6 1</diffuse></material></visual>
+        <collision name="c11"><pose>5.8692 -4.200 0.3319 0 -0.06141 0</pose>
+          <geometry><box><size>0.5307 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v11"><pose>5.8692 -4.200 0.3319 0 -0.06141 0</pose>
+          <geometry><box><size>0.5307 3.0 0.25</size></box></geometry>
+          <material><ambient>0.6 0.7 0.6 1</ambient><diffuse>0.6 0.7 0.6 1</diffuse></material></visual>
+        <collision name="c12"><pose>6.3762 -4.200 0.3576 0 -0.04002 0</pose>
+          <geometry><box><size>0.5301 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v12"><pose>6.3762 -4.200 0.3576 0 -0.04002 0</pose>
+          <geometry><box><size>0.5301 3.0 0.25</size></box></geometry>
+          <material><ambient>0.6 0.7 0.6 1</ambient><diffuse>0.6 0.7 0.6 1</diffuse></material></visual>
+        <collision name="c13"><pose>6.8827 -4.200 0.3714 0 -0.01430 0</pose>
+          <geometry><box><size>0.5298 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v13"><pose>6.8827 -4.200 0.3714 0 -0.01430 0</pose>
+          <geometry><box><size>0.5298 3.0 0.25</size></box></geometry>
+          <material><ambient>0.6 0.7 0.6 1</ambient><diffuse>0.6 0.7 0.6 1</diffuse></material></visual>
+        <collision name="c14"><pose>8.1358 -4.200 0.3750 0 -0.00000 0</pose>
+          <geometry><box><size>2.0200 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v14"><pose>8.1358 -4.200 0.3750 0 -0.00000 0</pose>
+          <geometry><box><size>2.0200 3.0 0.25</size></box></geometry>
+          <material><ambient>0.6 0.7 0.6 1</ambient><diffuse>0.6 0.7 0.6 1</diffuse></material></visual>
+        <collision name="c15"><pose>9.5169 -4.200 0.3714 0 0.00953 0</pose>
+          <geometry><box><size>0.7846 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v15"><pose>9.5169 -4.200 0.3714 0 0.00953 0</pose>
+          <geometry><box><size>0.7846 3.0 0.25</size></box></geometry>
+          <material><ambient>0.6 0.7 0.6 1</ambient><diffuse>0.6 0.7 0.6 1</diffuse></material></visual>
+        <collision name="c16"><pose>10.2793 -4.200 0.3576 0 0.02669 0</pose>
+          <geometry><box><size>0.7848 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v16"><pose>10.2793 -4.200 0.3576 0 0.02669 0</pose>
+          <geometry><box><size>0.7848 3.0 0.25</size></box></geometry>
+          <material><ambient>0.6 0.7 0.6 1</ambient><diffuse>0.6 0.7 0.6 1</diffuse></material></visual>
+        <collision name="c17"><pose>11.0420 -4.200 0.3317 0 0.04097 0</pose>
+          <geometry><box><size>0.7852 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v17"><pose>11.0420 -4.200 0.3317 0 0.04097 0</pose>
+          <geometry><box><size>0.7852 3.0 0.25</size></box></geometry>
+          <material><ambient>0.6 0.7 0.6 1</ambient><diffuse>0.6 0.7 0.6 1</diffuse></material></visual>
+        <collision name="c18"><pose>11.8051 -4.200 0.2961 0 0.05238 0</pose>
+          <geometry><box><size>0.7856 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v18"><pose>11.8051 -4.200 0.2961 0 0.05238 0</pose>
+          <geometry><box><size>0.7856 3.0 0.25</size></box></geometry>
+          <material><ambient>0.6 0.7 0.6 1</ambient><diffuse>0.6 0.7 0.6 1</diffuse></material></visual>
+        <collision name="c19"><pose>12.5686 -4.200 0.2528 0 0.06094 0</pose>
+          <geometry><box><size>0.7860 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v19"><pose>12.5686 -4.200 0.2528 0 0.06094 0</pose>
+          <geometry><box><size>0.7860 3.0 0.25</size></box></geometry>
+          <material><ambient>0.6 0.7 0.6 1</ambient><diffuse>0.6 0.7 0.6 1</diffuse></material></visual>
+        <collision name="c20"><pose>13.3325 -4.200 0.2040 0 0.06663 0</pose>
+          <geometry><box><size>0.7862 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v20"><pose>13.3325 -4.200 0.2040 0 0.06663 0</pose>
+          <geometry><box><size>0.7862 3.0 0.25</size></box></geometry>
+          <material><ambient>0.6 0.7 0.6 1</ambient><diffuse>0.6 0.7 0.6 1</diffuse></material></visual>
+        <collision name="c21"><pose>14.0967 -4.200 0.1519 0 0.06948 0</pose>
+          <geometry><box><size>0.7864 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v21"><pose>14.0967 -4.200 0.1519 0 0.06948 0</pose>
+          <geometry><box><size>0.7864 3.0 0.25</size></box></geometry>
+          <material><ambient>0.6 0.7 0.6 1</ambient><diffuse>0.6 0.7 0.6 1</diffuse></material></visual>
+        <collision name="c22"><pose>14.8612 -4.200 0.0987 0 0.06948 0</pose>
+          <geometry><box><size>0.7864 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v22"><pose>14.8612 -4.200 0.0987 0 0.06948 0</pose>
+          <geometry><box><size>0.7864 3.0 0.25</size></box></geometry>
+          <material><ambient>0.6 0.7 0.6 1</ambient><diffuse>0.6 0.7 0.6 1</diffuse></material></visual>
+        <collision name="c23"><pose>15.6261 -4.200 0.0466 0 0.06663 0</pose>
+          <geometry><box><size>0.7862 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v23"><pose>15.6261 -4.200 0.0466 0 0.06663 0</pose>
+          <geometry><box><size>0.7862 3.0 0.25</size></box></geometry>
+          <material><ambient>0.6 0.7 0.6 1</ambient><diffuse>0.6 0.7 0.6 1</diffuse></material></visual>
+        <collision name="c24"><pose>16.3914 -4.200 -0.0023 0 0.06094 0</pose>
+          <geometry><box><size>0.7860 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v24"><pose>16.3914 -4.200 -0.0023 0 0.06094 0</pose>
+          <geometry><box><size>0.7860 3.0 0.25</size></box></geometry>
+          <material><ambient>0.6 0.7 0.6 1</ambient><diffuse>0.6 0.7 0.6 1</diffuse></material></visual>
+        <collision name="c25"><pose>17.1570 -4.200 -0.0457 0 0.05238 0</pose>
+          <geometry><box><size>0.7856 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v25"><pose>17.1570 -4.200 -0.0457 0 0.05238 0</pose>
+          <geometry><box><size>0.7856 3.0 0.25</size></box></geometry>
+          <material><ambient>0.6 0.7 0.6 1</ambient><diffuse>0.6 0.7 0.6 1</diffuse></material></visual>
+        <collision name="c26"><pose>17.9229 -4.200 -0.0815 0 0.04097 0</pose>
+          <geometry><box><size>0.7852 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v26"><pose>17.9229 -4.200 -0.0815 0 0.04097 0</pose>
+          <geometry><box><size>0.7852 3.0 0.25</size></box></geometry>
+          <material><ambient>0.6 0.7 0.6 1</ambient><diffuse>0.6 0.7 0.6 1</diffuse></material></visual>
+        <collision name="c27"><pose>18.6893 -4.200 -0.1075 0 0.02669 0</pose>
+          <geometry><box><size>0.7848 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v27"><pose>18.6893 -4.200 -0.1075 0 0.02669 0</pose>
+          <geometry><box><size>0.7848 3.0 0.25</size></box></geometry>
+          <material><ambient>0.6 0.7 0.6 1</ambient><diffuse>0.6 0.7 0.6 1</diffuse></material></visual>
+        <collision name="c28"><pose>19.4560 -4.200 -0.1214 0 0.00953 0</pose>
+          <geometry><box><size>0.7846 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v28"><pose>19.4560 -4.200 -0.1214 0 0.00953 0</pose>
+          <geometry><box><size>0.7846 3.0 0.25</size></box></geometry>
+          <material><ambient>0.6 0.7 0.6 1</ambient><diffuse>0.6 0.7 0.6 1</diffuse></material></visual>
+      </link></model>
+    <model name="hill_8deg"><static>true</static>
+      <link name="link">
+        <collision name="c0"><pose>0.2311 0.000 -0.1206 0 -0.01912 0</pose>
+          <geometry><box><size>0.4775 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v0"><pose>0.2311 0.000 -0.1206 0 -0.01912 0</pose>
+          <geometry><box><size>0.4775 3.0 0.25</size></box></geometry>
+          <material><ambient>0.7 0.7 0.5 1</ambient><diffuse>0.7 0.7 0.5 1</diffuse></material></visual>
+        <collision name="c1"><pose>0.6928 0.000 -0.1038 0 -0.05349 0</pose>
+          <geometry><box><size>0.4781 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v1"><pose>0.6928 0.000 -0.1038 0 -0.05349 0</pose>
+          <geometry><box><size>0.4781 3.0 0.25</size></box></geometry>
+          <material><ambient>0.7 0.7 0.5 1</ambient><diffuse>0.7 0.7 0.5 1</diffuse></material></visual>
+        <collision name="c2"><pose>1.1538 0.000 -0.0725 0 -0.08204 0</pose>
+          <geometry><box><size>0.4790 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v2"><pose>1.1538 0.000 -0.0725 0 -0.08204 0</pose>
+          <geometry><box><size>0.4790 3.0 0.25</size></box></geometry>
+          <material><ambient>0.7 0.7 0.5 1</ambient><diffuse>0.7 0.7 0.5 1</diffuse></material></visual>
+        <collision name="c3"><pose>1.6140 0.000 -0.0294 0 -0.10478 0</pose>
+          <geometry><box><size>0.4799 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v3"><pose>1.6140 0.000 -0.0294 0 -0.10478 0</pose>
+          <geometry><box><size>0.4799 3.0 0.25</size></box></geometry>
+          <material><ambient>0.7 0.7 0.5 1</ambient><diffuse>0.7 0.7 0.5 1</diffuse></material></visual>
+        <collision name="c4"><pose>2.0736 0.000 0.0229 0 -0.12177 0</pose>
+          <geometry><box><size>0.4808 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v4"><pose>2.0736 0.000 0.0229 0 -0.12177 0</pose>
+          <geometry><box><size>0.4808 3.0 0.25</size></box></geometry>
+          <material><ambient>0.7 0.7 0.5 1</ambient><diffuse>0.7 0.7 0.5 1</diffuse></material></visual>
+        <collision name="c5"><pose>2.5324 0.000 0.0816 0 -0.13306 0</pose>
+          <geometry><box><size>0.4815 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v5"><pose>2.5324 0.000 0.0816 0 -0.13306 0</pose>
+          <geometry><box><size>0.4815 3.0 0.25</size></box></geometry>
+          <material><ambient>0.7 0.7 0.5 1</ambient><diffuse>0.7 0.7 0.5 1</diffuse></material></visual>
+        <collision name="c6"><pose>2.9905 0.000 0.1443 0 -0.13869 0</pose>
+          <geometry><box><size>0.4819 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v6"><pose>2.9905 0.000 0.1443 0 -0.13869 0</pose>
+          <geometry><box><size>0.4819 3.0 0.25</size></box></geometry>
+          <material><ambient>0.7 0.7 0.5 1</ambient><diffuse>0.7 0.7 0.5 1</diffuse></material></visual>
+        <collision name="c7"><pose>3.4479 0.000 0.2081 0 -0.13869 0</pose>
+          <geometry><box><size>0.4819 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v7"><pose>3.4479 0.000 0.2081 0 -0.13869 0</pose>
+          <geometry><box><size>0.4819 3.0 0.25</size></box></geometry>
+          <material><ambient>0.7 0.7 0.5 1</ambient><diffuse>0.7 0.7 0.5 1</diffuse></material></visual>
+        <collision name="c8"><pose>3.9046 0.000 0.2706 0 -0.13306 0</pose>
+          <geometry><box><size>0.4815 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v8"><pose>3.9046 0.000 0.2706 0 -0.13306 0</pose>
+          <geometry><box><size>0.4815 3.0 0.25</size></box></geometry>
+          <material><ambient>0.7 0.7 0.5 1</ambient><diffuse>0.7 0.7 0.5 1</diffuse></material></visual>
+        <collision name="c9"><pose>4.3606 0.000 0.3290 0 -0.12177 0</pose>
+          <geometry><box><size>0.4808 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v9"><pose>4.3606 0.000 0.3290 0 -0.12177 0</pose>
+          <geometry><box><size>0.4808 3.0 0.25</size></box></geometry>
+          <material><ambient>0.7 0.7 0.5 1</ambient><diffuse>0.7 0.7 0.5 1</diffuse></material></visual>
+        <collision name="c10"><pose>4.8159 0.000 0.3808 0 -0.10478 0</pose>
+          <geometry><box><size>0.4799 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v10"><pose>4.8159 0.000 0.3808 0 -0.10478 0</pose>
+          <geometry><box><size>0.4799 3.0 0.25</size></box></geometry>
+          <material><ambient>0.7 0.7 0.5 1</ambient><diffuse>0.7 0.7 0.5 1</diffuse></material></visual>
+        <collision name="c11"><pose>5.2705 0.000 0.4234 0 -0.08204 0</pose>
+          <geometry><box><size>0.4790 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v11"><pose>5.2705 0.000 0.4234 0 -0.08204 0</pose>
+          <geometry><box><size>0.4790 3.0 0.25</size></box></geometry>
+          <material><ambient>0.7 0.7 0.5 1</ambient><diffuse>0.7 0.7 0.5 1</diffuse></material></visual>
+        <collision name="c12"><pose>5.7244 0.000 0.4542 0 -0.05349 0</pose>
+          <geometry><box><size>0.4781 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v12"><pose>5.7244 0.000 0.4542 0 -0.05349 0</pose>
+          <geometry><box><size>0.4781 3.0 0.25</size></box></geometry>
+          <material><ambient>0.7 0.7 0.5 1</ambient><diffuse>0.7 0.7 0.5 1</diffuse></material></visual>
+        <collision name="c13"><pose>6.1775 0.000 0.4706 0 -0.01912 0</pose>
+          <geometry><box><size>0.4775 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v13"><pose>6.1775 0.000 0.4706 0 -0.01912 0</pose>
+          <geometry><box><size>0.4775 3.0 0.25</size></box></geometry>
+          <material><ambient>0.7 0.7 0.5 1</ambient><diffuse>0.7 0.7 0.5 1</diffuse></material></visual>
+        <collision name="c14"><pose>7.4038 0.000 0.4750 0 -0.00000 0</pose>
+          <geometry><box><size>2.0200 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v14"><pose>7.4038 0.000 0.4750 0 -0.00000 0</pose>
+          <geometry><box><size>2.0200 3.0 0.25</size></box></geometry>
+          <material><ambient>0.7 0.7 0.5 1</ambient><diffuse>0.7 0.7 0.5 1</diffuse></material></visual>
+        <collision name="c15"><pose>8.7453 0.000 0.4706 0 0.01275 0</pose>
+          <geometry><box><size>0.7062 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v15"><pose>8.7453 0.000 0.4706 0 0.01275 0</pose>
+          <geometry><box><size>0.7062 3.0 0.25</size></box></geometry>
+          <material><ambient>0.7 0.7 0.5 1</ambient><diffuse>0.7 0.7 0.5 1</diffuse></material></visual>
+        <collision name="c16"><pose>9.4286 0.000 0.4541 0 0.03568 0</pose>
+          <geometry><box><size>0.7066 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v16"><pose>9.4286 0.000 0.4541 0 0.03568 0</pose>
+          <geometry><box><size>0.7066 3.0 0.25</size></box></geometry>
+          <material><ambient>0.7 0.7 0.5 1</ambient><diffuse>0.7 0.7 0.5 1</diffuse></material></visual>
+        <collision name="c17"><pose>10.1123 0.000 0.4231 0 0.05476 0</pose>
+          <geometry><box><size>0.7072 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v17"><pose>10.1123 0.000 0.4231 0 0.05476 0</pose>
+          <geometry><box><size>0.7072 3.0 0.25</size></box></geometry>
+          <material><ambient>0.7 0.7 0.5 1</ambient><diffuse>0.7 0.7 0.5 1</diffuse></material></visual>
+        <collision name="c18"><pose>10.7965 0.000 0.3804 0 0.07000 0</pose>
+          <geometry><box><size>0.7078 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v18"><pose>10.7965 0.000 0.3804 0 0.07000 0</pose>
+          <geometry><box><size>0.7078 3.0 0.25</size></box></geometry>
+          <material><ambient>0.7 0.7 0.5 1</ambient><diffuse>0.7 0.7 0.5 1</diffuse></material></visual>
+        <collision name="c19"><pose>11.4812 0.000 0.3285 0 0.08140 0</pose>
+          <geometry><box><size>0.7084 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v19"><pose>11.4812 0.000 0.3285 0 0.08140 0</pose>
+          <geometry><box><size>0.7084 3.0 0.25</size></box></geometry>
+          <material><ambient>0.7 0.7 0.5 1</ambient><diffuse>0.7 0.7 0.5 1</diffuse></material></visual>
+        <collision name="c20"><pose>12.1664 0.000 0.2700 0 0.08900 0</pose>
+          <geometry><box><size>0.7089 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v20"><pose>12.1664 0.000 0.2700 0 0.08900 0</pose>
+          <geometry><box><size>0.7089 3.0 0.25</size></box></geometry>
+          <material><ambient>0.7 0.7 0.5 1</ambient><diffuse>0.7 0.7 0.5 1</diffuse></material></visual>
+        <collision name="c21"><pose>12.8521 0.000 0.2075 0 0.09279 0</pose>
+          <geometry><box><size>0.7091 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v21"><pose>12.8521 0.000 0.2075 0 0.09279 0</pose>
+          <geometry><box><size>0.7091 3.0 0.25</size></box></geometry>
+          <material><ambient>0.7 0.7 0.5 1</ambient><diffuse>0.7 0.7 0.5 1</diffuse></material></visual>
+        <collision name="c22"><pose>13.5382 0.000 0.1436 0 0.09279 0</pose>
+          <geometry><box><size>0.7091 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v22"><pose>13.5382 0.000 0.1436 0 0.09279 0</pose>
+          <geometry><box><size>0.7091 3.0 0.25</size></box></geometry>
+          <material><ambient>0.7 0.7 0.5 1</ambient><diffuse>0.7 0.7 0.5 1</diffuse></material></visual>
+        <collision name="c23"><pose>14.2248 0.000 0.0810 0 0.08900 0</pose>
+          <geometry><box><size>0.7089 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v23"><pose>14.2248 0.000 0.0810 0 0.08900 0</pose>
+          <geometry><box><size>0.7089 3.0 0.25</size></box></geometry>
+          <material><ambient>0.7 0.7 0.5 1</ambient><diffuse>0.7 0.7 0.5 1</diffuse></material></visual>
+        <collision name="c24"><pose>14.9119 0.000 0.0224 0 0.08140 0</pose>
+          <geometry><box><size>0.7084 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v24"><pose>14.9119 0.000 0.0224 0 0.08140 0</pose>
+          <geometry><box><size>0.7084 3.0 0.25</size></box></geometry>
+          <material><ambient>0.7 0.7 0.5 1</ambient><diffuse>0.7 0.7 0.5 1</diffuse></material></visual>
+        <collision name="c25"><pose>15.5994 0.000 -0.0298 0 0.07000 0</pose>
+          <geometry><box><size>0.7078 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v25"><pose>15.5994 0.000 -0.0298 0 0.07000 0</pose>
+          <geometry><box><size>0.7078 3.0 0.25</size></box></geometry>
+          <material><ambient>0.7 0.7 0.5 1</ambient><diffuse>0.7 0.7 0.5 1</diffuse></material></visual>
+        <collision name="c26"><pose>16.2874 0.000 -0.0728 0 0.05476 0</pose>
+          <geometry><box><size>0.7072 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v26"><pose>16.2874 0.000 -0.0728 0 0.05476 0</pose>
+          <geometry><box><size>0.7072 3.0 0.25</size></box></geometry>
+          <material><ambient>0.7 0.7 0.5 1</ambient><diffuse>0.7 0.7 0.5 1</diffuse></material></visual>
+        <collision name="c27"><pose>16.9759 0.000 -0.1039 0 0.03568 0</pose>
+          <geometry><box><size>0.7066 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v27"><pose>16.9759 0.000 -0.1039 0 0.03568 0</pose>
+          <geometry><box><size>0.7066 3.0 0.25</size></box></geometry>
+          <material><ambient>0.7 0.7 0.5 1</ambient><diffuse>0.7 0.7 0.5 1</diffuse></material></visual>
+        <collision name="c28"><pose>17.6649 0.000 -0.1206 0 0.01275 0</pose>
+          <geometry><box><size>0.7062 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v28"><pose>17.6649 0.000 -0.1206 0 0.01275 0</pose>
+          <geometry><box><size>0.7062 3.0 0.25</size></box></geometry>
+          <material><ambient>0.7 0.7 0.5 1</ambient><diffuse>0.7 0.7 0.5 1</diffuse></material></visual>
+      </link></model>
+    <model name="hill_10deg"><static>true</static>
+      <link name="link">
+        <collision name="c0"><pose>0.2157 4.200 -0.1199 0 -0.02399 0</pose>
+          <geometry><box><size>0.4455 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v0"><pose>0.2157 4.200 -0.1199 0 -0.02399 0</pose>
+          <geometry><box><size>0.4455 3.0 0.25</size></box></geometry>
+          <material><ambient>0.75 0.5 0.45 1</ambient><diffuse>0.75 0.5 0.45 1</diffuse></material></visual>
+        <collision name="c1"><pose>0.6464 4.200 -0.1002 0 -0.06707 0</pose>
+          <geometry><box><size>0.4463 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v1"><pose>0.6464 4.200 -0.1002 0 -0.06707 0</pose>
+          <geometry><box><size>0.4463 3.0 0.25</size></box></geometry>
+          <material><ambient>0.75 0.5 0.45 1</ambient><diffuse>0.75 0.5 0.45 1</diffuse></material></visual>
+        <collision name="c2"><pose>1.0762 4.200 -0.0636 0 -0.10279 0</pose>
+          <geometry><box><size>0.4476 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v2"><pose>1.0762 4.200 -0.0636 0 -0.10279 0</pose>
+          <geometry><box><size>0.4476 3.0 0.25</size></box></geometry>
+          <material><ambient>0.75 0.5 0.45 1</ambient><diffuse>0.75 0.5 0.45 1</diffuse></material></visual>
+        <collision name="c3"><pose>1.5051 4.200 -0.0132 0 -0.13119 0</pose>
+          <geometry><box><size>0.4490 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v3"><pose>1.5051 4.200 -0.0132 0 -0.13119 0</pose>
+          <geometry><box><size>0.4490 3.0 0.25</size></box></geometry>
+          <material><ambient>0.75 0.5 0.45 1</ambient><diffuse>0.75 0.5 0.45 1</diffuse></material></visual>
+        <collision name="c4"><pose>1.9330 4.200 0.0479 0 -0.15235 0</pose>
+          <geometry><box><size>0.4503 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v4"><pose>1.9330 4.200 0.0479 0 -0.15235 0</pose>
+          <geometry><box><size>0.4503 3.0 0.25</size></box></geometry>
+          <material><ambient>0.75 0.5 0.45 1</ambient><diffuse>0.75 0.5 0.45 1</diffuse></material></visual>
+        <collision name="c5"><pose>2.3601 4.200 0.1165 0 -0.16638 0</pose>
+          <geometry><box><size>0.4513 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v5"><pose>2.3601 4.200 0.1165 0 -0.16638 0</pose>
+          <geometry><box><size>0.4513 3.0 0.25</size></box></geometry>
+          <material><ambient>0.75 0.5 0.45 1</ambient><diffuse>0.75 0.5 0.45 1</diffuse></material></visual>
+        <collision name="c6"><pose>2.7863 4.200 0.1896 0 -0.17337 0</pose>
+          <geometry><box><size>0.4518 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v6"><pose>2.7863 4.200 0.1896 0 -0.17337 0</pose>
+          <geometry><box><size>0.4518 3.0 0.25</size></box></geometry>
+          <material><ambient>0.75 0.5 0.45 1</ambient><diffuse>0.75 0.5 0.45 1</diffuse></material></visual>
+        <collision name="c7"><pose>3.2117 4.200 0.2641 0 -0.17337 0</pose>
+          <geometry><box><size>0.4518 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v7"><pose>3.2117 4.200 0.2641 0 -0.17337 0</pose>
+          <geometry><box><size>0.4518 3.0 0.25</size></box></geometry>
+          <material><ambient>0.75 0.5 0.45 1</ambient><diffuse>0.75 0.5 0.45 1</diffuse></material></visual>
+        <collision name="c8"><pose>3.6361 4.200 0.3369 0 -0.16638 0</pose>
+          <geometry><box><size>0.4513 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v8"><pose>3.6361 4.200 0.3369 0 -0.16638 0</pose>
+          <geometry><box><size>0.4513 3.0 0.25</size></box></geometry>
+          <material><ambient>0.75 0.5 0.45 1</ambient><diffuse>0.75 0.5 0.45 1</diffuse></material></visual>
+        <collision name="c9"><pose>4.0598 4.200 0.4050 0 -0.15235 0</pose>
+          <geometry><box><size>0.4503 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v9"><pose>4.0598 4.200 0.4050 0 -0.15235 0</pose>
+          <geometry><box><size>0.4503 3.0 0.25</size></box></geometry>
+          <material><ambient>0.75 0.5 0.45 1</ambient><diffuse>0.75 0.5 0.45 1</diffuse></material></visual>
+        <collision name="c10"><pose>4.4825 4.200 0.4654 0 -0.13119 0</pose>
+          <geometry><box><size>0.4490 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v10"><pose>4.4825 4.200 0.4654 0 -0.13119 0</pose>
+          <geometry><box><size>0.4490 3.0 0.25</size></box></geometry>
+          <material><ambient>0.75 0.5 0.45 1</ambient><diffuse>0.75 0.5 0.45 1</diffuse></material></visual>
+        <collision name="c11"><pose>4.9043 4.200 0.5149 0 -0.10279 0</pose>
+          <geometry><box><size>0.4476 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v11"><pose>4.9043 4.200 0.5149 0 -0.10279 0</pose>
+          <geometry><box><size>0.4476 3.0 0.25</size></box></geometry>
+          <material><ambient>0.75 0.5 0.45 1</ambient><diffuse>0.75 0.5 0.45 1</diffuse></material></visual>
+        <collision name="c12"><pose>5.3252 4.200 0.5508 0 -0.06707 0</pose>
+          <geometry><box><size>0.4463 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v12"><pose>5.3252 4.200 0.5508 0 -0.06707 0</pose>
+          <geometry><box><size>0.4463 3.0 0.25</size></box></geometry>
+          <material><ambient>0.75 0.5 0.45 1</ambient><diffuse>0.75 0.5 0.45 1</diffuse></material></visual>
+        <collision name="c13"><pose>5.7452 4.200 0.5699 0 -0.02399 0</pose>
+          <geometry><box><size>0.4455 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v13"><pose>5.7452 4.200 0.5699 0 -0.02399 0</pose>
+          <geometry><box><size>0.4455 3.0 0.25</size></box></geometry>
+          <material><ambient>0.75 0.5 0.45 1</ambient><diffuse>0.75 0.5 0.45 1</diffuse></material></visual>
+        <collision name="c14"><pose>6.9548 4.200 0.5750 0 -0.00000 0</pose>
+          <geometry><box><size>2.0200 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v14"><pose>6.9548 4.200 0.5750 0 -0.00000 0</pose>
+          <geometry><box><size>2.0200 3.0 0.25</size></box></geometry>
+          <material><ambient>0.75 0.5 0.45 1</ambient><diffuse>0.75 0.5 0.45 1</diffuse></material></visual>
+        <collision name="c15"><pose>8.2719 4.200 0.5699 0 0.01599 0</pose>
+          <geometry><box><size>0.6581 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v15"><pose>8.2719 4.200 0.5699 0 0.01599 0</pose>
+          <geometry><box><size>0.6581 3.0 0.25</size></box></geometry>
+          <material><ambient>0.75 0.5 0.45 1</ambient><diffuse>0.75 0.5 0.45 1</diffuse></material></visual>
+        <collision name="c16"><pose>8.9063 4.200 0.5506 0 0.04475 0</pose>
+          <geometry><box><size>0.6587 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v16"><pose>8.9063 4.200 0.5506 0 0.04475 0</pose>
+          <geometry><box><size>0.6587 3.0 0.25</size></box></geometry>
+          <material><ambient>0.75 0.5 0.45 1</ambient><diffuse>0.75 0.5 0.45 1</diffuse></material></visual>
+        <collision name="c17"><pose>9.5413 4.200 0.5146 0 0.06866 0</pose>
+          <geometry><box><size>0.6595 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v17"><pose>9.5413 4.200 0.5146 0 0.06866 0</pose>
+          <geometry><box><size>0.6595 3.0 0.25</size></box></geometry>
+          <material><ambient>0.75 0.5 0.45 1</ambient><diffuse>0.75 0.5 0.45 1</diffuse></material></visual>
+        <collision name="c18"><pose>10.1770 4.200 0.4648 0 0.08774 0</pose>
+          <geometry><box><size>0.6605 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v18"><pose>10.1770 4.200 0.4648 0 0.08774 0</pose>
+          <geometry><box><size>0.6605 3.0 0.25</size></box></geometry>
+          <material><ambient>0.75 0.5 0.45 1</ambient><diffuse>0.75 0.5 0.45 1</diffuse></material></visual>
+        <collision name="c19"><pose>10.8132 4.200 0.4042 0 0.10200 0</pose>
+          <geometry><box><size>0.6614 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v19"><pose>10.8132 4.200 0.4042 0 0.10200 0</pose>
+          <geometry><box><size>0.6614 3.0 0.25</size></box></geometry>
+          <material><ambient>0.75 0.5 0.45 1</ambient><diffuse>0.75 0.5 0.45 1</diffuse></material></visual>
+        <collision name="c20"><pose>11.4500 4.200 0.3360 0 0.11149 0</pose>
+          <geometry><box><size>0.6620 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v20"><pose>11.4500 4.200 0.3360 0 0.11149 0</pose>
+          <geometry><box><size>0.6620 3.0 0.25</size></box></geometry>
+          <material><ambient>0.75 0.5 0.45 1</ambient><diffuse>0.75 0.5 0.45 1</diffuse></material></visual>
+        <collision name="c21"><pose>12.0875 4.200 0.2631 0 0.11623 0</pose>
+          <geometry><box><size>0.6624 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v21"><pose>12.0875 4.200 0.2631 0 0.11623 0</pose>
+          <geometry><box><size>0.6624 3.0 0.25</size></box></geometry>
+          <material><ambient>0.75 0.5 0.45 1</ambient><diffuse>0.75 0.5 0.45 1</diffuse></material></visual>
+        <collision name="c22"><pose>12.7255 4.200 0.1886 0 0.11623 0</pose>
+          <geometry><box><size>0.6624 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v22"><pose>12.7255 4.200 0.1886 0 0.11623 0</pose>
+          <geometry><box><size>0.6624 3.0 0.25</size></box></geometry>
+          <material><ambient>0.75 0.5 0.45 1</ambient><diffuse>0.75 0.5 0.45 1</diffuse></material></visual>
+        <collision name="c23"><pose>13.3641 4.200 0.1156 0 0.11149 0</pose>
+          <geometry><box><size>0.6620 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v23"><pose>13.3641 4.200 0.1156 0 0.11149 0</pose>
+          <geometry><box><size>0.6620 3.0 0.25</size></box></geometry>
+          <material><ambient>0.75 0.5 0.45 1</ambient><diffuse>0.75 0.5 0.45 1</diffuse></material></visual>
+        <collision name="c24"><pose>14.0033 4.200 0.0471 0 0.10200 0</pose>
+          <geometry><box><size>0.6614 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v24"><pose>14.0033 4.200 0.0471 0 0.10200 0</pose>
+          <geometry><box><size>0.6614 3.0 0.25</size></box></geometry>
+          <material><ambient>0.75 0.5 0.45 1</ambient><diffuse>0.75 0.5 0.45 1</diffuse></material></visual>
+        <collision name="c25"><pose>14.6431 4.200 -0.0138 0 0.08774 0</pose>
+          <geometry><box><size>0.6605 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v25"><pose>14.6431 4.200 -0.0138 0 0.08774 0</pose>
+          <geometry><box><size>0.6605 3.0 0.25</size></box></geometry>
+          <material><ambient>0.75 0.5 0.45 1</ambient><diffuse>0.75 0.5 0.45 1</diffuse></material></visual>
+        <collision name="c26"><pose>15.2835 4.200 -0.0640 0 0.06866 0</pose>
+          <geometry><box><size>0.6595 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v26"><pose>15.2835 4.200 -0.0640 0 0.06866 0</pose>
+          <geometry><box><size>0.6595 3.0 0.25</size></box></geometry>
+          <material><ambient>0.75 0.5 0.45 1</ambient><diffuse>0.75 0.5 0.45 1</diffuse></material></visual>
+        <collision name="c27"><pose>15.9245 4.200 -0.1004 0 0.04475 0</pose>
+          <geometry><box><size>0.6587 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v27"><pose>15.9245 4.200 -0.1004 0 0.04475 0</pose>
+          <geometry><box><size>0.6587 3.0 0.25</size></box></geometry>
+          <material><ambient>0.75 0.5 0.45 1</ambient><diffuse>0.75 0.5 0.45 1</diffuse></material></visual>
+        <collision name="c28"><pose>16.5661 4.200 -0.1199 0 0.01599 0</pose>
+          <geometry><box><size>0.6581 3.0 0.25</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v28"><pose>16.5661 4.200 -0.1199 0 0.01599 0</pose>
+          <geometry><box><size>0.6581 3.0 0.25</size></box></geometry>
+          <material><ambient>0.75 0.5 0.45 1</ambient><diffuse>0.75 0.5 0.45 1</diffuse></material></visual>
+      </link></model>
+    <model name="wall_n"><static>true</static><pose>7.419716675833673 8.0 1.0 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>30.839433351667346 0.2 2.0</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>30.839433351667346 0.2 2.0</size></box></geometry>
+          <material><ambient>0.55 0.55 0.6 1</ambient><diffuse>0.55 0.55 0.6 1</diffuse></material></visual>
+      </link></model>
+    <model name="wall_s"><static>true</static><pose>7.419716675833673 -8.0 1.0 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>30.839433351667346 0.2 2.0</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>30.839433351667346 0.2 2.0</size></box></geometry>
+          <material><ambient>0.55 0.55 0.6 1</ambient><diffuse>0.55 0.55 0.6 1</diffuse></material></visual>
+      </link></model>
+    <model name="wall_w"><static>true</static><pose>-8 0 1.0 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.2 16 2.0</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.2 16 2.0</size></box></geometry>
+          <material><ambient>0.55 0.55 0.6 1</ambient><diffuse>0.55 0.55 0.6 1</diffuse></material></visual>
+      </link></model>
+    <model name="wall_e"><static>true</static><pose>22.839433351667346 0 1.0 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.2 16 2.0</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.2 16 2.0</size></box></geometry>
+          <material><ambient>0.55 0.55 0.6 1</ambient><diffuse>0.55 0.55 0.6 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_0"><static>true</static><pose>-6.0 -6.6 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_1"><static>true</static><pose>-3.5 -6.6 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_2"><static>true</static><pose>-1.0 -6.6 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_3"><static>true</static><pose>1.5 -6.6 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_4"><static>true</static><pose>4.0 -6.6 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_5"><static>true</static><pose>6.5 -6.6 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_6"><static>true</static><pose>9.0 -6.6 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_7"><static>true</static><pose>11.5 -6.6 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_8"><static>true</static><pose>14.0 -6.6 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_9"><static>true</static><pose>16.5 -6.6 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_10"><static>true</static><pose>19.0 -6.6 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_11"><static>true</static><pose>-6.0 -2.1 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_12"><static>true</static><pose>-3.5 -2.1 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_13"><static>true</static><pose>-1.0 -2.1 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_14"><static>true</static><pose>1.5 -2.1 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_15"><static>true</static><pose>4.0 -2.1 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_16"><static>true</static><pose>6.5 -2.1 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_17"><static>true</static><pose>9.0 -2.1 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_18"><static>true</static><pose>11.5 -2.1 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_19"><static>true</static><pose>14.0 -2.1 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_20"><static>true</static><pose>16.5 -2.1 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_21"><static>true</static><pose>19.0 -2.1 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_22"><static>true</static><pose>-6.0 2.1 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_23"><static>true</static><pose>-3.5 2.1 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_24"><static>true</static><pose>-1.0 2.1 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_25"><static>true</static><pose>1.5 2.1 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_26"><static>true</static><pose>4.0 2.1 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_27"><static>true</static><pose>6.5 2.1 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_28"><static>true</static><pose>9.0 2.1 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_29"><static>true</static><pose>11.5 2.1 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_30"><static>true</static><pose>14.0 2.1 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_31"><static>true</static><pose>16.5 2.1 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_32"><static>true</static><pose>19.0 2.1 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_33"><static>true</static><pose>-6.0 6.6 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_34"><static>true</static><pose>-3.5 6.6 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_35"><static>true</static><pose>-1.0 6.6 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_36"><static>true</static><pose>1.5 6.6 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_37"><static>true</static><pose>4.0 6.6 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_38"><static>true</static><pose>6.5 6.6 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_39"><static>true</static><pose>9.0 6.6 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_40"><static>true</static><pose>11.5 6.6 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_41"><static>true</static><pose>14.0 6.6 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_42"><static>true</static><pose>16.5 6.6 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+    <model name="pillar_43"><static>true</static><pose>19.0 6.6 0.8 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><geometry><box><size>0.35 0.35 1.6</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.35 0.35 1.6</size></box></geometry>
+          <material><ambient>0.8 0.6 0.3 1</ambient><diffuse>0.8 0.6 0.3 1</diffuse></material></visual>
+      </link></model>
+  </world>
+</sdf>

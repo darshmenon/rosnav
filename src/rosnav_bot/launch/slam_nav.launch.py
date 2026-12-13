@@ -113,6 +113,8 @@ _WORLD_SPAWN_DEFAULTS = {
     'outdoor_arena': {'x': '40.0', 'y': '0.0', 'z': '8.4', 'yaw': '0.0'},
     'outdoor_rocks': {'x': '40.0', 'y': '0.0', 'z': '8.4', 'yaw': '0.0'},
     'multi_terrain': {'x': '0.0', 'y': '0.0', 'z': '0.3', 'yaw': '0.0'},
+    # Three drive-over hills (scripts/gen_ramp_world.py); start flat west of the hills, facing them
+    'ramp_park': {'x': '-5.0', 'y': '0.0', 'z': '0.3', 'yaw': '0.0'},
     # Generated all-rough heightmap world (scripts/gen_rough_terrain.py); pad height 0.88 + 0.3 clearance
     'rough_terrain': {'x': '0.0', 'y': '0.0', 'z': '1.18', 'yaw': '0.0'},
     # Open aisle near west wall of OpenRobotics Depot (~30×15 m)
@@ -289,6 +291,7 @@ def _build_runtime_actions(context, pkg_share: str):
     world_path = _resolve_world_path(world_name_arg, world_arg, pkg_share)
     world_name = _resolve_world_name(world_name_arg, world_path)
     gazebo_world_name = _common.resolve_gazebo_world_name(world_path)
+    terrain_world = world_name.startswith('outdoor') or world_name in ('multi_terrain', 'rough_terrain', 'ramp_park')
 
     spawn_x, spawn_y, spawn_z, spawn_yaw = _resolve_spawn(
         world_name,
@@ -484,6 +487,9 @@ def _build_runtime_actions(context, pkg_share: str):
     # Patch the BT path placeholder before passing params to nav2.
     nav2_params_name = _common.nav2_params_filename(controller, drive_type, ROS_DISTRO)
     _raw_params = os.path.join(pkg_share, 'config', nav2_params_name)
+    if os.environ.get('ROSNAV_NAV2_PARAMS'):  # A/B benchmarking: run with an alternative params file (absolute path)
+        _raw_params = os.path.expanduser(os.environ['ROSNAV_NAV2_PARAMS'])
+        print(f'[slam_nav] ROSNAV_NAV2_PARAMS override: {_raw_params}')
     _params_file = _common.patch_pkg_share_placeholder(_raw_params, pkg_share)
     _params_file = _common.apply_planner(
         _params_file, LaunchConfiguration('planner').perform(context))
@@ -611,7 +617,7 @@ def _build_runtime_actions(context, pkg_share: str):
                         'Icp/PointToPlaneMinComplexity': '0.005',  # default 0.02 disables point-to-plane in room-like scans
                         'RGBD/ProximityBySpace': 'true',
                         # Values from introlab/rtabmap_ros rtabmap_examples/lidar3d.launch.py
-                        'Reg/Force3DoF': os.environ.get('RTAB_FORCE3DOF', 'true'),  # planar ground robot; 'false' for slopes
+                        'Reg/Force3DoF': os.environ.get('RTAB_FORCE3DOF', 'false' if terrain_world else 'true'),  # planar ground robot; 'false' for slopes
                         'Icp/Iterations': '10',
                         'Icp/Epsilon': '0.001',
                         'Icp/PointToPlaneK': '20',
@@ -634,8 +640,12 @@ def _build_runtime_actions(context, pkg_share: str):
                         # from a low obstacle, and ~7% of wall cells in a maze run were ghost arcs
                         # 0.5-3 m from any real wall. The same two values the depth-camera branch
                         # in _common.py uses.
-                        'Grid/NormalsSegmentation': 'false',
-                        'Grid/MaxGroundHeight': '0.08',
+                        # Outdoor heightmap worlds are the exception: a fixed 0.08 m height cut
+                        # turns every slope into a wall, so use normals + a 35 deg ground angle.
+                        'Grid/NormalsSegmentation': 'true' if terrain_world else 'false',
+                        'Grid/MaxGroundAngle': '35',
+                        'Grid/NormalK': '30',
+                        'Grid/MaxGroundHeight': '0.0' if terrain_world else '0.08',
                         # RTAB-Map still projects a 2D nav_msgs/OccupancyGrid onto /map for
                         # Nav2 either way; Grid/3D only switches whether it *also* assembles
                         # the full 3D voxel grid that /octomap_binary and /octomap_full are

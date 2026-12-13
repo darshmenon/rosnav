@@ -35,7 +35,7 @@ def quat_to_mat(x, y, z, w):
     ])
 
 
-def classify(p_base, R_level, cell, tan_slope, step):
+def classify(p_base, R_level, cell, tan_slope, step, return_risk=False):
     """Per-point blocked mask. p_base: Nx3 points in base frame; R_level: base -> gravity-up frame."""
     p_lvl = p_base @ R_level.T
     ij = np.floor(p_lvl[:, :2] / cell).astype(np.int64)
@@ -46,8 +46,14 @@ def classify(p_base, R_level, cell, tan_slope, step):
     np.minimum.at(zmin, inv, p_lvl[:, 2])
     np.maximum.at(zmax, inv, p_lvl[:, 2])
     index = {(int(a), int(b)): n for n, (a, b) in enumerate(keys)}
+    # xy of each cell's lowest point: with a sparse 3D lidar neighbouring cells' lowest points can be >1 m apart, so the
+    # slope must use that real horizontal distance, not the cell spacing (which read a 10 deg ramp as ~35 deg).
+    order = np.lexsort((p_lvl[:, 2], inv))
+    first = order[np.r_[0, np.flatnonzero(np.diff(inv[order])) + 1]]
+    zxy = p_lvl[first, :2]
 
     bad = (zmax - zmin) > step  # vertical structure inside one cell
+    risk = (zmax - zmin) / step  # graded: 1.0 = on the blocking threshold (slope and step terms below)
     for n, (a, b) in enumerate(keys):
         a, b = int(a), int(b)
         for da, db in ((1, 0), (0, 1), (1, 1), (1, -1)):
@@ -55,8 +61,14 @@ def classify(p_base, R_level, cell, tan_slope, step):
             if m is None:
                 continue
             dz = zmin[m] - zmin[n]
-            if abs(dz) / (cell * math.hypot(da, db)) > tan_slope:
-                bad[m if dz > 0 else n] = True  # the uphill side is the "wall"
+            dist = max(float(np.hypot(*(zxy[m] - zxy[n]))), cell * math.hypot(da, db))  # only ever relaxes vs. old rule
+            r_ = abs(dz) / dist / tan_slope
+            up = m if dz > 0 else n
+            risk[up] = max(risk[up], r_)
+            if abs(dz) / dist > tan_slope:
+                bad[up] = True  # the uphill side is the "wall"
+    if return_risk:
+        return bad[inv], len(keys), np.clip(risk, 0.0, 1.0)[inv]
     return bad[inv], len(keys)
 
 
@@ -90,6 +102,7 @@ class TerrainTraversability(Node):
         self.last_log = self.get_clock().now()
         self.create_subscription(Imu, g('imu_topic'), self.on_imu, qos_profile_sensor_data)
         self.pub = self.create_publisher(PointCloud2, g('out_topic'), qos_profile_sensor_data)
+        self.pub_risk = self.create_publisher(PointCloud2, g('out_topic') + '_risk', qos_profile_sensor_data)  # z = graded risk 0..1
         self.create_subscription(PointCloud2, g('in_topic'), self.on_cloud, qos_profile_sensor_data)
         self.get_logger().info(
             f"terrain_traversability: {g('in_topic')} -> {g('out_topic')} | cell={self.cell}m "
@@ -128,13 +141,15 @@ class TerrainTraversability(Node):
         if len(p_base) == 0:
             return
 
-        bad_pt, ncells = classify(p_base, self.R_level, self.cell, self.tan_slope, self.step)
+        bad_pt, ncells, risk_pt = classify(p_base, self.R_level, self.cell, self.tan_slope, self.step, return_risk=True)
 
         z_out = np.where(bad_pt, self.mark_z, 0.0)
         out = np.column_stack([p_base[:, 0], p_base[:, 1], z_out]).astype(np.float32)
         hdr = msg.header
         hdr.frame_id = self.base
         self.pub.publish(point_cloud2.create_cloud_xyz32(hdr, out))
+        self.pub_risk.publish(point_cloud2.create_cloud_xyz32(
+            hdr, np.column_stack([p_base[:, 0], p_base[:, 1], risk_pt]).astype(np.float32)))
 
         self.n_in += 1
         now = self.get_clock().now()
