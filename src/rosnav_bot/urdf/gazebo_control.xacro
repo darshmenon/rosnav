@@ -9,6 +9,10 @@
       <plugin filename="libgz-sim-diff-drive-system" name="gz::sim::systems::DiffDrive">
   <left_joint>left_wheel_joint</left_joint>
   <right_joint>right_wheel_joint</right_joint>
+  <xacro:if value="${'$(optenv ROSNAV_4WD 0)' == '1'}">
+    <left_joint>left_front_wheel_joint</left_joint>
+    <right_joint>right_front_wheel_joint</right_joint>
+  </xacro:if>
 
 
     <wheel_separation>0.45</wheel_separation>
@@ -44,6 +48,10 @@
          <topic>${ns + '/joint_states' if ns else 'joint_states'}</topic>
          <joint_name>right_wheel_joint</joint_name>
          <joint_name>left_wheel_joint</joint_name>
+         <xacro:if value="${'$(optenv ROSNAV_4WD 0)' == '1'}">
+           <joint_name>left_front_wheel_joint</joint_name>
+           <joint_name>right_front_wheel_joint</joint_name>
+         </xacro:if>
 
       </plugin>
 

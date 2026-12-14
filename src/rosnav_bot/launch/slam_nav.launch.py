@@ -292,6 +292,9 @@ def _build_runtime_actions(context, pkg_share: str):
     world_name = _resolve_world_name(world_name_arg, world_path)
     gazebo_world_name = _common.resolve_gazebo_world_name(world_path)
     terrain_world = world_name.startswith('outdoor') or world_name in ('multi_terrain', 'rough_terrain', 'ramp_park')
+    if terrain_world:  # 4-wheel drive on uneven ground (urdf/robot_core.xacro); ROSNAV_4WD=0 keeps the 2-wheel base
+        os.environ.setdefault('ROSNAV_4WD', '1')
+        print(f"[slam_nav] terrain world: ROSNAV_4WD={os.environ['ROSNAV_4WD']}")
 
     spawn_x, spawn_y, spawn_z, spawn_yaw = _resolve_spawn(
         world_name,

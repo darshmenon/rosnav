@@ -118,7 +118,8 @@ def main():
 ''')
 
     def z_at(x, y):
-        i = int(round((y + a.size / 2) / cell)); j = int(round((x + a.size / 2) / cell))
+        # Gazebo lays the heightmap image out with row 0 at +y (verified against the simulated robot's true height)
+        i = int(round((a.size / 2 - y) / cell)); j = int(round((x + a.size / 2) / cell))
         return float(h[min(max(i, 0), N - 1), min(max(j, 0), N - 1)])
 
     props = []

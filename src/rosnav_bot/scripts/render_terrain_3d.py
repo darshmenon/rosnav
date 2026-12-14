@@ -4,7 +4,7 @@
   python3 render_terrain_3d.py --model models/rough_terrain/model.sdf --height models/rough_terrain/materials/textures/height.png \
       --crop 24 --out images/rough_terrain_3d.png [--path path.csv]   # path.csv: x,y columns in world metres
 
-The heightmap PNG is mapped to [0, size_z] over size_x x size_y, centred on the world origin (SDF heightmap convention).
+The heightmap PNG is mapped to [0, size_z] over size_x x size_y, centred on the world origin, image row 0 at +y (as Gazebo draws it).
 """
 import argparse
 import re
@@ -34,7 +34,7 @@ def main():
     ap.add_argument('--elev', type=float, default=38); ap.add_argument('--azim', type=float, default=-60)
     a = ap.parse_args()
     sx, sy, sz = map(float, re.search(r'<size>\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*</size>', open(a.model).read()).groups())
-    h = np.asarray(Image.open(a.height).convert('L'), float) / 255.0 * sz
+    h = np.asarray(Image.open(a.height).convert('L'), float)[::-1] / 255.0 * sz  # Gazebo: image row 0 is +y
     n = h.shape[0]
     xs = np.linspace(-sx / 2, sx / 2, n); ys = np.linspace(-sy / 2, sy / 2, n)
     i = (np.abs(xs - a.cx) <= a.crop); j = (np.abs(ys - a.cy) <= a.crop)

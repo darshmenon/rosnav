@@ -6,7 +6,7 @@ with /world/<w>/set_pose every frame from the robot's ground-truth pose, pipes e
 into ffmpeg (h264, crf 16): one separate mp4 per camera (add --composite for a 2x2 tile).
 
 Cameras: chase (behind, 4 m, turns with the robot), top (nadir, 14 m), orbit (slow circle, 6 m), side (offset in the robot frame),
-iso / wide (fixed world-axes offset: follow the robot's position but do NOT rotate with it; best for showing navigation).
+follow (behind and above, smoothed), iso / wide (fixed world-axes offset: follow the robot's position but do NOT rotate with it; best for showing navigation).
 
   python3 headless_multicam_record.py --world outdoor --model diff_drive --seconds 90 --out /tmp/rec
 
@@ -172,6 +172,19 @@ def main():
         x, y, z = robot['p']; a = robot['yaw'] + math.pi / 2
         return (x + 5 * math.cos(a), y + 5 * math.sin(a), z + 1.6), (x, y, z + 0.3)
 
+    lag = {}
+
+    def follow():
+        # elevated view from behind, like the Gazebo GUI's follow mode: heading and position are low-passed so it glides
+        x, y, z = robot['p']; a = robot['yaw']
+        px, py, pz, pa = lag.get('s', (x, y, z, a))
+        k = 0.06
+        px, py, pz = px + k * (x - px), py + k * (y - py), pz + k * (z - pz)
+        pa += 0.4 * k * math.atan2(math.sin(a - pa), math.cos(a - pa))
+        lag['s'] = (px, py, pz, pa)
+        return ((px - 4.5 * math.cos(pa), py - 4.5 * math.sin(pa), pz + 3.0),
+                (px + 3.0 * math.cos(pa), py + 3.0 * math.sin(pa), pz))  # look ahead so the horizon stays in frame
+
     def iso():
         # follows the robot's POSITION only (fixed world-axes offset), so the view does not spin when the robot turns
         x, y, z = robot['p']
@@ -181,13 +194,13 @@ def main():
         x, y, z = robot['p']
         return (x - 9.0, y - 9.0, z + 7.0), (x, y, z)
 
-    fns = {'chase': chase, 'top': top, 'orbit': orbit, 'side': side, 'iso': iso, 'wide': wide}
+    fns = {'chase': chase, 'top': top, 'orbit': orbit, 'side': side, 'iso': iso, 'wide': wide, 'follow': follow}
     cams = [Cam(n, args, fns[n]) for n in args.cams.split(',')]
 
     for c in cams:
         req = EntityFactory()
         req.sdf = CAM_SDF.format(name=f'mcam_{c.name}', topic=c.topic, fps=args.fps,
-                                 fov=1.4 if c.name == 'top' else 1.2, w=c.w, h=c.h)
+                                 fov={'top': 1.4, 'follow': 1.5}.get(c.name, 1.2), w=c.w, h=c.h)
         ok, rep = node.request(f'/world/{args.world}/create', req, EntityFactory, Boolean, 5000)
         print(f'spawn {c.name}: {ok and rep.data}')
         rnode.create_subscription(RosImage, c.topic, c.on_image, 10)

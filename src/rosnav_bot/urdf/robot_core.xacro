@@ -3,6 +3,12 @@
 
   <xacro:include filename="inertial_macros.xacro" />
 
+  <!-- ROSNAV_4WD=1 (set by slam_nav for terrain worlds): drive the front wheels too. With only the rear pair driven and
+       frictionless fixed front balls at the same height, uneven ground can carry the body and leave the drive wheels spinning. -->
+  <xacro:property name="four_wd" value="${'$(optenv ROSNAV_4WD 0)' == '1'}"/>
+  <xacro:property name="front_joint" value="${'continuous' if four_wd else 'fixed'}"/>
+  <xacro:property name="front_mu" value="${1.0 if four_wd else 0.000001}"/>
+
   <!-- Base Link -->
   <link name="base_link"/>
   <link name="base_footprint">
@@ -136,7 +142,7 @@
   </link>
 
   <!-- Front Wheels -->
-  <joint name="left_front_wheel_joint" type="fixed">
+  <joint name="left_front_wheel_joint" type="${front_joint}">
     <parent link="base_link"/>
     <child link="left_front_wheel"/>
     <origin xyz="0.3 0.225 0" rpy="-1.57 0 0"/>
@@ -166,7 +172,7 @@
          </xacro:inertial_cylinder>
   </link>
 
-  <joint name="right_front_wheel_joint" type="fixed">
+  <joint name="right_front_wheel_joint" type="${front_joint}">
     <parent link="base_link"/>
     <child link="right_front_wheel"/>
     <origin xyz="0.3 -0.225 0" rpy="1.57 0 0"/>
@@ -213,13 +219,13 @@
   </gazebo>
 
   <gazebo reference="left_front_wheel">
-       <mu1>0.000001</mu1>
-         <mu2>0.000001</mu2>
+    <mu1>${front_mu}</mu1>
+    <mu2>${front_mu}</mu2>
   </gazebo>
 
   <gazebo reference="right_front_wheel">
-     <mu1>0.000001</mu1>
-         <mu2>0.000001</mu2>
+    <mu1>${front_mu}</mu1>
+    <mu2>${front_mu}</mu2>
   </gazebo>
 
 </robot>

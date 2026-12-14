@@ -3067,6 +3067,12 @@ H = F (height filter, no normals segmentation) with `Grid/RangeMax` 6, `NoiseFil
 - **rough_terrain run, domain 98, 10 waypoints (true gz pose vs Nav2):** Nav2 reported 5 goals SUCCEEDED (to (12,0)) plus 1 timeout and 4 aborts, but the true Gazebo pose never left x 3.5–4.4 m, z 0.96–1.08 m (max |roll| 7.4°, |pitch| 7.3°) over 620 s. The SLAM pose had drifted ~8 m, so the "successes" are not real progress. Same SLAM-drift caveat applies to earlier SLAM-frame goal counts on the hills. Not README material; check ground truth before quoting any terrain goal count.
 - `config/nav2_params_smac2d.yaml` (SmacPlanner2D, `cost_travel_multiplier: 2`) is an untested A/B variant of `nav2_params.yaml`; select with `ROSNAV_NAV2_PARAMS`. The blocking cloud is still binary, so graded terrain cost into the costmap is the open step.
 
+### 42.y Heightmap orientation, 4WD on terrain, mesh planner (2026-12-14)
+
+- **Heightmap orientation:** Gazebo draws the heightmap image with row 0 at **+y**. `gen_rough_terrain.py` assumed -y, so all 70 rocks/trees of `rough_terrain` floated or were buried, and `render_terrain_3d.py` drew the terrain mirrored. Both fixed; `test/test_rough_terrain_props.py` keeps props on the ground. Earlier `rough_terrain` runs and clips used the misplaced props.
+- **Cause of a stall on uneven ground:** only the rear wheels were driven, with frictionless fixed front balls at the same height; the drive wheels could spin while odometry counted distance. Terrain worlds now set `ROSNAV_4WD=1` (`ROSNAV_4WD=0` restores 2WD). One run per setting on the same route: 2WD stuck after 3 of 10 waypoints, 4WD reached 10/10. Not yet tested with Nav2/SLAM (skid turning changes wheel odometry), nor on `ramp_park`.
+- **Mesh planner:** `mesh_navigation` built outside the repo (`~/mesh_ws`). Dijkstra planned on a mesh of the heightmap; CVP failed (patience exceeded). The robot followed that route steered by the Gazebo true pose, not by Nav2, SLAM or the mesh controller.
+
 ## 43. Convoy / leader-follower swarm (2026-11-07)
 
 `scripts/leader_follower.py`, enabled by `multi_robot.launch.py follow:=true` (use `explore:=false prebuilt_localization:=static`).

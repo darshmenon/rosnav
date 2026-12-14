@@ -20,8 +20,9 @@
 - **Odometry filter:** EKF or UKF
 - **Robot:** diff-drive, mecanum or Ackermann, alone or as a fleet with frontier exploration, Hungarian goal allocation and map merging
 
-<p align="center"><img src="images/hospital_explore_timelapse.gif" alt="Time-lapse of frontier exploration in the hospital world, shown in RViz" width="420"></p>
-<p align="center">Hospital exploration in RViz</p>
+| <img src="images/hospital_explore_timelapse.gif" alt="Time-lapse of frontier exploration in the hospital world, shown in RViz" width="420"> | <img src="images/rough_terrain_mesh_route.gif" alt="Robot driving over slopes along a route from a mesh planner" width="420"> |
+|:---:|:---:|
+| Hospital exploration in RViz | Outdoor navigation |
 
 | | Supported |
 |---|---|
@@ -486,13 +487,17 @@ ros2 launch rosnav_bot slam_nav.launch.py world_name:=rough_terrain lidar_type:=
 ros2 run rosnav_bot nav_waypoints.py --ros-args -p use_sim_time:=true -p points:="[3.0,0.0, 6.0,0.0]"
 ```
 
-<p align="center"><img src="images/rough_terrain_nav_viz.gif" alt="Navigation over hills: map, plan and trail beside the local costmap" width="620"></p>
-
-*Navigation view on `rough_terrain`.*
-
 <p align="center"><img src="images/rough_terrain_3d.png" alt="3D render of the rough_terrain heightmap" width="560"></p>
 
 *The `rough_terrain` world in 3D.*
+
+<p align="center"><img src="images/rough_terrain_mesh_route.gif" alt="Robot driving over slopes along a route from a mesh planner" width="620"></p>
+
+*Following a mesh-planned route over slopes, steered by the simulator's true pose.*
+
+<p align="center"><img src="images/rough_terrain_mesh_route.png" alt="Planned and driven route on the 3D terrain, with robot height and tilt" width="760"></p>
+
+*Planned and driven route, with height and tilt.*
 
 ---
 
