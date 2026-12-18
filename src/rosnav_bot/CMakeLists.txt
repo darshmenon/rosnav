@@ -38,6 +38,7 @@ install(
 install(
   PROGRAMS
     scripts/navigation.py
+    scripts/mesh_route.py
     scripts/occupancy_cloud.py
     scripts/orb_pose_to_amcl.py
     scripts/kidnap_eval.py
