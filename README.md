@@ -13,29 +13,34 @@
 
 ---
 
-**One launch command gives you a robot that maps and navigates a Gazebo world on its own.** rosnav is a ROS 2 navigation stack built on Nav2. You choose the parts:
-
-- **SLAM:** SLAM Toolbox, RTAB-Map, ORB-SLAM3 or Cartographer
-- **Controller:** DWB, MPPI or Regulated Pure Pursuit
-- **Odometry filter:** EKF or UKF
-- **Robot:** diff-drive, mecanum or Ackermann, alone or as a fleet with frontier exploration, Hungarian goal allocation and map merging
+**One launch command gives you a robot that maps and navigates a Gazebo world on its own.** rosnav is a ROS 2 navigation stack built on Nav2 for Humble and Jazzy. You choose the SLAM backend (SLAM Toolbox, RTAB-Map, ORB-SLAM3 or Cartographer), the controller (DWB, MPPI or Regulated Pure Pursuit) and the odometry filter (EKF or UKF), and run it on a diff-drive, mecanum or Ackermann robot, alone or as a fleet with frontier exploration, Hungarian goal allocation and map merging.
 
 | <img src="images/hospital_explore_timelapse.gif" alt="Time-lapse of frontier exploration in the hospital world, shown in RViz" width="420"> | <img src="images/rough_terrain_mesh_route.gif" alt="Robot driving over slopes along a route from a mesh planner" width="420"> |
 |:---:|:---:|
 | Hospital exploration in RViz | Outdoor navigation |
 
-| | Supported |
+| Feature | What you get |
 |---|---|
 | SLAM | SLAM Toolbox, RTAB-Map (2D, 3D lidar, RGB-D), ORB-SLAM3, Cartographer |
 | Controllers | DWB, MPPI, Regulated Pure Pursuit, MPC |
+| Odometry filter | EKF or UKF (`localization_filter:=ukf`) |
 | Robots | diff-drive, mecanum, Ackermann (one or a fleet) |
 | Exploration | `builtin`, `explore_lite`, `frontier`, `rrt` |
-| ROS 2 | Humble, Jazzy |
+| Fleet | frontier exploration with Hungarian goal allocation, map merging, convoy and leader-follower formations |
+| Benchmarks | `benchmark.py mode:=nav\|accuracy\|slam` compares controllers, filters and SLAM modes and writes an HTML dashboard |
+| Run it | from source on Ubuntu, or with `docker compose up --build rosnav` |
+
+**Quickstart** (needs the apt packages from [1. Install](#1-install) first):
 
 ```bash
-ros2 launch rosnav_bot slam_nav.launch.py world_name:=hospital explore:=true   # one robot
-ros2 launch rosnav_bot multi_robot.launch.py robot_count:=3                    # a fleet
+git clone https://github.com/darshmenon/rosnav.git ~/rosnav && cd ~/rosnav
+source /opt/ros/humble/setup.bash && colcon build --symlink-install && source install/setup.bash   # jazzy on Ubuntu 24.04
+ros2 launch rosnav_bot slam_nav.launch.py world_name:=hospital explore:=true
 ```
+
+A fleet: `ros2 launch rosnav_bot multi_robot.launch.py robot_count:=3`.
+
+**More demos** (all in `images/`): [convoy and leader-follower formations](images/convoy_leader_follower.gif) · [two-robot map merging in the cafe](images/cslam_map_merging_cafe.gif) · [a robot building a map of the cafe in RViz](images/amr_mir100_cafe.gif). Each is several MB.
 
 Install steps are in [1. Install](#1-install).
 
@@ -732,6 +737,12 @@ nav2_doctor --once 10      # watch 10 s, then name a likely cause
 ```
 
 Unit tests (no simulator, ~1 min, same as CI): `src/rosnav_bot/scripts/run_tests.sh`
+
+### Related tools
+
+- [nav2_doctor](https://github.com/darshmenon/nav2_doctor): your robot is not moving with Nav2 and you do not know where to look. Run it next to the robot or sim; it checks transforms, sensor data, whether the Nav2 programs are active and the velocity commands, and names a likely cause.
+- [slam_doctor](https://github.com/darshmenon/slam_doctor): your map looks wrong, stops growing, or the robot loses track of where it is. It watches the running system and warns on map wipes, lost tracking, position jumps and stalled sensor data.
+- [run_hygiene](https://github.com/darshmenon/run_hygiene): two small checks for experiment runs (simulation benchmarks, SLAM trials): lock the pass rule before the run, then verify afterwards that it was not changed. No ROS needed.
 
 ---
 
