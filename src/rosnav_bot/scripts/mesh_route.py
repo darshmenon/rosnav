@@ -45,10 +45,10 @@ PARAMS = """mbf_mesh_nav:
       layers: ['steepness', 'height_diff', 'combined', 'inflation', 'final']
       steepness:
         type: 'mesh_layers/SteepnessLayer'
-        threshold: 0.43
+        threshold: {steep}
       height_diff:
         type: 'mesh_layers/HeightDiffLayer'
-        threshold: 0.25
+        threshold: {hdiff}
       combined:
         type: 'mesh_layers/MaxCombinationLayer'
         inputs: ['steepness', 'height_diff']
@@ -134,7 +134,7 @@ def profile(ground, pts, window=0.5):
     return length, climb, float(slope)
 
 
-def plan(out, ground, start, goal):
+def plan(out, ground, start, goal, steep, hdiff):
     try:
         import rclpy
         from geometry_msgs.msg import PoseStamped
@@ -143,7 +143,7 @@ def plan(out, ground, start, goal):
     except ImportError as exc:
         raise SystemExit(f'{exc}\nsource the mesh_navigation workspace first (or use --no-plan)')
 
-    (out / 'params.yaml').write_text(PARAMS.format(out=out))
+    (out / 'params.yaml').write_text(PARAMS.format(out=out, steep=steep, hdiff=hdiff))
     (out / 'mesh.h5').unlink(missing_ok=True)  # cached layers of a previous mesh
     env = dict(os.environ)
     lib = os.path.expanduser('~/.local/lib')  # lvr2 may need a locally installed OpenCV
@@ -197,6 +197,8 @@ def main():
     ap.add_argument('--start', default='0,0', help='x,y in world frame')
     ap.add_argument('--out', default='/tmp/mesh_route')
     ap.add_argument('--spacing', type=float, default=1.2, help='waypoint spacing (m)')
+    ap.add_argument('--steep', type=float, default=0.43, help='steepness layer threshold (rad)')
+    ap.add_argument('--hdiff', type=float, default=0.25, help='height-difference layer threshold (m)')
     ap.add_argument('--no-plan', action='store_true', help='only write the mesh')
     a = ap.parse_args()
     start, goal = (np.array([float(v) for v in s.split(',')]) for s in (a.start, a.goal))
@@ -206,10 +208,14 @@ def main():
     write_mesh(ground, start, goal, out / 'mesh.ply')
     if a.no_plan:
         return
-    pts = plan(out, ground, start, goal)
+    pts = plan(out, ground, start, goal, a.steep, a.hdiff)
     np.savetxt(out / 'path.csv', pts, delimiter=',', fmt='%.3f', header='x,y,z', comments='')
+    rows = []
     for name, line in (('planned', pts[:, :2]), ('straight', np.array([start, goal]))):
-        print('%-8s length %.1f m, climb %.2f m, steepest %.1f deg' % ((name,) + profile(ground, line)))
+        stats = profile(ground, line)
+        rows.append('%s,%.2f,%.2f,%.1f' % ((name,) + stats))
+        print('%-8s length %.1f m, climb %.2f m, steepest %.1f deg' % ((name,) + stats))
+    (out / 'summary.csv').write_text('route,length_m,climb_m,steepest_deg\n' + '\n'.join(rows) + '\n')
     waypoints = ','.join(f'{x:.2f},{y:.2f}' for x, y in resample(pts, a.spacing))
     print(f'--points="{waypoints}"')
 

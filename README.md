@@ -504,6 +504,12 @@ ros2 run rosnav_bot nav_waypoints.py --ros-args -p use_sim_time:=true -p points:
 
 *Planned and driven route, with height and tilt.*
 
+Plan the same kind of route yourself (needs [mesh_navigation](https://github.com/naturerobots/mesh_navigation) built in its own workspace):
+
+```bash
+python3 src/rosnav_bot/scripts/mesh_route.py --goal=-4,-10   # prints the path length, slope and --points for gt_waypoint_drive.py
+```
+
 ---
 
 ## 6. Update YAML (tuning)
