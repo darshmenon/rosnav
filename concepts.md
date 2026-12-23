@@ -2561,6 +2561,7 @@ Not for production nav — benchmark against MPPI in `maze`, blog/demo angle. Li
 | `rosnav_bot/rl/frontier_policy.py` | `FrontierScorer`: per-candidate MLP (Deep-Sets style — no cross-candidate attention), masked-Categorical policy + pooled value head |
 | `scripts/train_frontier_ppo.py` | PPO loop (mirrors `train_ppo.py`), rotates across several saved maps per run for cross-layout generalization |
 | `scripts/map_consistency.py` | Ground-truth-free map score (scans with no tf/odom sample within `--max-tf-age`, default 1 s, are skipped): replays a bag's `/scan` + pose (`--pose-source tf\|odom`) against a saved map, reports endpoint-to-wall distance, 1/2-cell consistency, share in known-free cells and per-10 s buckets (drift), and wall errors from ray-casting each beam (shift x/y, inflation, random spread, wall thickness; shift/inflation are `n/a` when the walls seen face only one way); `--min-consistency` gates. Tests: `test/test_map_consistency.py` |
+| `scripts/rosnav_report.py` | One report card per bag: path, stalls (commanded but not moving), odometry drift against ground truth, map growth, scan agreement and wall errors (against `--map` or the bag's last `/map`), `slam_score` with `--world`/`--spawn`, and a ranked "look at first" list of times. Sections without their topic are left out. No doctor findings yet. Tests: `test/test_rosnav_report.py` |
 
 ```bash
 python3 src/rosnav_bot/scripts/train_frontier_ppo.py --smoke
