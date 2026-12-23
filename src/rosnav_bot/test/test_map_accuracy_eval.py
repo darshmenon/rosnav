@@ -80,3 +80,33 @@ def test_nav2_unknown_grey_is_not_scored_as_free(tmp_path):
     (tmp_path / "m.yaml").write_text("image: m.pgm\nmode: trinary\nresolution: 0.1\norigin: [0, 0, 0]\nnegate: 0\noccupied_thresh: 0.65\nfree_thresh: 0.25\n")
     occ, free, _, _ = m.load_map(str(tmp_path / "m.yaml"))
     assert not occ.any() and not free.any()
+
+
+def test_shapes_to_start_frame_moves_a_yawed_spawn(tmp_path):
+    # robot at (1, 0) facing +y (yaw +90 deg): a box at world (1, 1) is 1 m straight ahead -> (1, 0) in the start frame;
+    # a cylinder at world (-1, -1) maps to (-1, 2) (computed by hand)
+    (tmp_path / "w.world").write_text(WORLD)
+    shapes, _ = m.collect_shapes(m.ET.parse(str(tmp_path / "w.world")).getroot())
+    moved = m.shapes_to_start_frame(shapes, (1.0, 0.0, np.pi / 2))
+    poly = next(s for s in moved if s[0] == "poly")
+    disc = next(s for s in moved if s[0] == "disc")
+    assert np.allclose(poly[1].mean(0), (1.0, 0.0), atol=1e-6)
+    assert np.allclose(disc[1:3], (-1.0, 2.0), atol=1e-6)
+    assert disc[3] == 0.5
+
+
+def test_spawn_option_fixes_a_start_frame_map(tmp_path):
+    (tmp_path / "w.world").write_text(WORLD)
+    shapes, _ = m.collect_shapes(m.ET.parse(str(tmp_path / "w.world")).getroot())
+    spawn = (1.0, 0.0, np.pi / 2)
+    gt = m.rasterise(m.shapes_to_start_frame(shapes, spawn), (120, 120), 0.05, (-3.0, -3.0))
+    img = np.full((120, 120), 254, np.uint8)
+    img[gt] = 0
+    Image.fromarray(img).save(tmp_path / "m.pgm")
+    yaml.safe_dump(dict(image="m.pgm", resolution=0.05, origin=[-3.0, -3.0, 0], negate=0,
+                        occupied_thresh=0.65, free_thresh=0.25), open(tmp_path / "m.yaml", "w"))
+    with_spawn, _, _ = m.evaluate(str(tmp_path / "w.world"), str(tmp_path / "m.yaml"), spawn)
+    no_spawn, _, _ = m.evaluate(str(tmp_path / "w.world"), str(tmp_path / "m.yaml"))
+    assert with_spawn["occupied_iou"] > 0.95
+    assert no_spawn["occupied_iou"] < 0.5
+

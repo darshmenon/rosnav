@@ -74,7 +74,15 @@ def main():
     ap.add_argument('--max-gap', type=float, default=2.0)
     ap.add_argument('--tmp', default='/tmp/slam_score_truth')
     a = ap.parse_args()
-    import rosbag2_py
+    try:
+        import rosbag2_py
+    except ImportError:
+        # a venv python3 (e.g. a project .venv first on PATH) cannot see the ROS python packages; retry once with the
+        # system interpreter that ROS Humble was built for
+        if sys.executable != '/usr/bin/python3' and os.path.exists('/usr/bin/python3') and not os.environ.get('SLAM_SCORE_REEXEC'):
+            print('rosbag2_py not importable with %s; re-running with /usr/bin/python3' % sys.executable, file=sys.stderr)
+            os.execve('/usr/bin/python3', ['/usr/bin/python3'] + sys.argv, dict(os.environ, SLAM_SCORE_REEXEC='1'))
+        raise
     from nav_msgs.msg import OccupancyGrid, Odometry
     from rclpy.serialization import deserialize_message
     from tf2_msgs.msg import TFMessage

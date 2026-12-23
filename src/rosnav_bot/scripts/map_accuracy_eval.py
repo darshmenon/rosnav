@@ -17,7 +17,9 @@ Limitations / choices:
     disc (tilt ignored); the z-extent is centre +- half length / radius.
   * Ramps and stairs are traversable but still count as 'occupied' ground truth.
   * <heightmap>, <mesh>, <polyline>, <include> are NOT supported (listed in the report).
-  * Everything is compared in the world frame; the map must be in that frame.
+  * Everything is compared in the world frame; the map must be in that frame. A SLAM map is in the robot's start frame
+    instead, so for any world with a non-trivial spawn pass --spawn X Y YAW (e.g. cafe: 0 -2 -1.57) and the world
+    collisions are moved into the start frame first.
 """
 import argparse, json, math, os, xml.etree.ElementTree as ET
 import numpy as np
@@ -140,9 +142,31 @@ def dilate(m, n):
     return out
 
 
-def evaluate(world_path, map_yaml):
+def shapes_to_start_frame(shapes, spawn):
+    """Move ('poly', Nx2) / ('disc', cx, cy, r) shapes from the world frame into the robot start frame (x, y, yaw spawn)."""
+    sx, sy, syaw = spawn
+    c, s = math.cos(-syaw), math.sin(-syaw)
+
+    def tf(x, y):
+        dx, dy = x - sx, y - sy
+        return c * dx - s * dy, s * dx + c * dy
+
+    out = []
+    for sh in shapes:
+        if sh[0] == "poly":
+            pts = np.asarray(sh[1], float)
+            out.append(("poly", np.array([tf(x, y) for x, y in pts])))
+        else:
+            cx, cy = tf(sh[1], sh[2])
+            out.append(("disc", cx, cy, sh[3]))
+    return out
+
+
+def evaluate(world_path, map_yaml, spawn=None):
     occ, free, res, origin = load_map(map_yaml)
     shapes, unsupported = collect_shapes(ET.parse(world_path).getroot())
+    if spawn is not None:
+        shapes = shapes_to_start_frame(shapes, spawn)
     gt = rasterise(shapes, occ.shape, res, origin)
     known = occ | free
     m, g = occ & known, gt & known
@@ -163,13 +187,15 @@ def main():
     ap.add_argument("--world", required=True); ap.add_argument("--map", required=True)
     ap.add_argument("--out"); ap.add_argument("--png")
     ap.add_argument("--ignore-tilted", action="store_true", help="skip tilted boxes such as ramps")
+    ap.add_argument("--spawn", type=float, nargs=3, metavar=("X", "Y", "YAW"), default=None,
+                    help="robot spawn pose in the world (m, m, rad); use it when the map is a SLAM map in the start frame")
     ap.add_argument("--min-top", type=float, default=None, help="only count collisions whose top is above this height (m); default 0.05")
     a = ap.parse_args()
     global SKIP_TILTED, Z_TOP_MIN
     SKIP_TILTED = a.ignore_tilted
     if a.min_top is not None:
         Z_TOP_MIN = a.min_top
-    rep, gt, occ = evaluate(a.world, a.map)
+    rep, gt, occ = evaluate(a.world, a.map, tuple(a.spawn) if a.spawn else None)
     for k, v in rep.items():
         print(f"{k:24s} {v:.4f}" if isinstance(v, float) else f"{k:24s} {v}")
     if rep["unsupported_geometry"]:

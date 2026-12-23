@@ -16,12 +16,13 @@ def _lidar3d_block():
 
 def test_ground_removed_by_height_not_normals():
     b = _lidar3d_block()
-    assert re.search(r"'Grid/NormalsSegmentation': 'false'", b)
-    m = re.search(r"'Grid/MaxGroundHeight': '([0-9.]+)'", b)
+    # flat worlds: height-based; terrain worlds deliberately switch normals on (slopes are not obstacles)
+    assert re.search(r"'Grid/NormalsSegmentation': 'true' if terrain_world else 'false'", b)
+    m = re.search(r"'Grid/MaxGroundHeight': '0\.0' if terrain_world else '([0-9.]+)'", b)
     assert m and 0.03 <= float(m.group(1)) <= 0.15
 
 
 def test_ground_height_above_lidar_ground_ring_noise_below_obstacles():
     # ground sits at about z=0 in base_link; the lowest obstacle we care about is a 0.15 m chassis-height box
-    m = re.search(r"'Grid/MaxGroundHeight': '([0-9.]+)'", _lidar3d_block())
+    m = re.search(r"'Grid/MaxGroundHeight': '0\.0' if terrain_world else '([0-9.]+)'", _lidar3d_block())
     assert float(m.group(1)) < 0.15
