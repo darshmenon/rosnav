@@ -359,7 +359,7 @@ Needs GTK-enabled OpenCV for the viewer windows, see `docker/orb_slam3/params/ro
 
 **Controller / filter / SLAM mode:** `benchmark.py mode:=nav|accuracy|slam` + `mode:=report` compares them and writes an HTML dashboard (controllers via `nav`, EKF/UKF via `accuracy`, `slam_toolbox_mode` via `slam`). Walkthrough in concepts.md §3/§6b/§7.
 
-**SLAM backends (headless compare)**
+**SLAM backends (compare, no window)**
 
 ```bash
 # Default matrix: 2d | cartographer | vslam | multisensor | 3d  (maze, 120s explore)
@@ -371,7 +371,7 @@ WORLD=hospital DURATION_S=90 ALGOS="2d cartographer multisensor" ./src/rosnav_bo
 Install Cartographer once if you want that row:
 `sudo apt install ros-${ROS_DISTRO}-cartographer-ros`
 
-**Headless smoke (all AMRs map + move)**
+**Smoke test, no window (all AMRs map + move)**
 
 ```bash
 # Gazebo server only — no GUI. Checks /odom /scan /map and a short drive per platform.
@@ -403,6 +403,10 @@ Two independent launch args:
 | Ackermann (car-like) | `drive_type:=ackermann` | Front steer, min turning radius ~0.66 m | Always MPPI; keep `safety:=true` |
 | MiR100 look | `robot_model:=mir100` (+ diff) | Same as diff | Mesh skin only |
 | Husky look | `robot_model:=husky` (+ diff) | Same as diff | Mesh skin only |
+
+<p align="center"><img src="assets/skins/skins_compare.png" alt="Husky A200 and MiR100 chassis meshes" width="620"></p>
+
+*The two mesh skins: Husky A200 and MiR100.*
 
 ### Switch (single robot — map + navigate)
 
@@ -503,6 +507,10 @@ ros2 run rosnav_bot nav_waypoints.py --ros-args -p use_sim_time:=true -p points:
 <p align="center"><img src="images/rough_terrain_mesh_route.png" alt="Planned and driven route on the 3D terrain, with robot height and tilt" width="760"></p>
 
 *Planned and driven route, with height and tilt.*
+
+<p align="center"><img src="images/multi_terrain_nav_viz.gif" alt="Global map with trail and plan beside the local costmap and terrain traversability on multi_terrain" width="760"></p>
+
+*Global map, trail and plan beside the local costmap and terrain traversability on `multi_terrain`.*
 
 Plan the same kind of route yourself (needs [mesh_navigation](https://github.com/naturerobots/mesh_navigation) built in its own workspace):
 
@@ -778,3 +786,26 @@ Fleet mgmt  →  Nav2 + SLAM/AMCL  →  Gazebo Harmonic + ros-gz bridge
 Made by [@darshmenon](https://github.com/darshmenon) · [Blog](https://medium.com/@darshmenon02/mastering-ros-2-navigation-from-slam-mapping-to-autonomous-obstacle-avoidance-7446e4ff049a) · [concepts.md](concepts.md)
 
 </div>
+
+## Works well with
+
+| Repo | How |
+|---|---|
+| [nav2_doctor](https://github.com/darshmenon/nav2_doctor) | why it is not moving |
+| [slam_doctor](https://github.com/darshmenon/slam_doctor) | map and tracking health |
+| [slam_score](https://github.com/darshmenon/slam_score) | score its maps |
+| [nav2_fault_inject](https://github.com/darshmenon/nav2_fault_inject) | test recovery |
+| [nav_explore_eval](https://github.com/darshmenon/nav_explore_eval) | score exploration |
+| [ros2-bt-editor](https://github.com/darshmenon/ros2-bt-editor) | draw its behavior trees |
+| [percept_doctor](https://github.com/darshmenon/percept_doctor) | sensor health |
+| [gaussian-splat-world-recon](https://github.com/darshmenon/gaussian-splat-world-recon) | capture worlds |
+| [nav_robot](https://github.com/darshmenon/nav_robot) | uses or checks this repo |
+| [vslam_preflight](https://github.com/darshmenon/vslam_preflight) | uses or checks this repo |
+| [nav_bench_kit](https://github.com/darshmenon/nav_bench_kit) | uses or checks this repo |
+| [pickplace-rl-mobile-manipulator](https://github.com/darshmenon/pickplace-rl-mobile-manipulator) | uses or checks this repo |
+| [multi-robot-fleet-ros2](https://github.com/darshmenon/multi-robot-fleet-ros2) | uses or checks this repo |
+| [isaac-navigation](https://github.com/darshmenon/isaac-navigation) | uses or checks this repo |
+| [quadruped-robotics-stack](https://github.com/darshmenon/quadruped-robotics-stack) | uses or checks this repo |
+| [perch](https://github.com/darshmenon/perch) | uses or checks this repo |
+
+More robotics tools and stacks: [github.com/darshmenon](https://github.com/darshmenon?tab=repositories). If this helps you, a star on the repos you use is appreciated.

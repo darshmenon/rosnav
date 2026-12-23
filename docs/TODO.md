@@ -1,6 +1,8 @@
 # TODO
 
 State as of 2026-11-20. Nothing below is committed unless it says so.
+
+Note 2026-12-18: this is the long history file. Open items are tracked in `../TODO_LIST.md` (master, with **heavy** / **light** tags) and ranked in `TODO_v2.md`. Items here that repeat those: the TF freeze ("Most promising next" 1 = TODO_v2 #2), the commit and reorganisation items under "Small bugs / cleanup" (= TODO_v2 #13), and the `images/` size item. Not edited otherwise.
 Rules: one-line commits, **no AI co-author**, read an upstream repo's PR rules and get approval before touching it.
 
 The October queue under this section is history. The two open experiments are the ones the 18–20 Nov papers still support.
@@ -20,6 +22,8 @@ The 24-pedestrian stall is 20% collisions, 20% arrivals, 39 s mean time, with `w
 | discount | 0.88 | 0.12 | 0.88 | 3.7 | 0.74 | 0.45 | 9.0 | 11.7 | -0.30 | 19.1 |
 | adapt | 0.12 | 0.00 | 1.00 | 0.4 | 0.39 | 0.60 | 12.1 | 1.1 | 0.58 | — |
 | union | 0.88 | 0.00 | 1.00 | 4.5 | 0.65 | 0.41 | 8.3 | 8.0 | -0.19 | — |
+
+The table above is the 2026-11-20 run, from before `sigma_scale` was applied in `RiskPlanner.plan` (the argument was ignored unless conformal radii were passed). Rerun 2026-12-10 with the fix, same 8 seeds / 24 people / 20 s / 12 samples / `sigma_scale` 0.5: risk 0.50/0.12, discount 0.75/0.12, adapt 0.50/0.12, union 0.75/0.12 (collision/success). Clearance 0.02, -0.23, -0.01, -0.22 m. Every row arrives once, at about 19 s. None keeps collisions near 20%. Full columns are in concepts.md §47.3. `RiskPlanner` default `sigma_scale` stays 1.0; this compare keeps passing 0.5.
 - [x] Reran current `risk` only at 40 s (2026-11-20). Same 8 seeds, 24 people, 12 samples, filter on. Collision 0.12, success 0.00, timeout 1.00, stall 1.0 s, progress 0.74, speed 0.59 m/s, path 23.6 m, intrusion 1.7 s, clearance 0.44 m. No arrival. It is still moving, and 40 s still does not match the recorded 20% arrivals. Discount, adapt, and union were not rerun.
 - [x] Same 20 s seeds, current `risk`, `use_filter=False`: collision 0.00, success 0.00, stall 0.3 s, progress 0.39, speed 0.61 m/s, path 12.2 m, clearance 0.65 m. That matches the filter-on row. The brake is not what holds success at 0 here. The filter stays on the live stack.
 - [x] Plan-conditioned disc scored offline (2026-11-20), flag `plan_radius` on `RiskPlanner`, default off. The extra 0.15 m shrinks when the candidate is not closing on anyone and never grows past 0.15 m, so the fixed schedule is not widened. Same 8 seeds, 24 people, 20 s: collision 0.12, success 0.00, stall 0.5 s, progress 0.38, speed 0.60 m/s, path 12.0 m, clearance 0.55 m. Goal rate did not move. These people bounce in a box and do not react, so this is not ICP's rebuilt calibration (arXiv:2502.06221). Not adopted.
@@ -84,22 +88,23 @@ Cafe weave at 0.5 m/s: KISS-ICP 0.027 m APE, RKO-LIO 0.045 m, LIO-SAM unbounded,
 
 ## Multi-robot (added 2026-10-13; run only after the single-sim queue, needs >=2 sims at once = TF-freeze territory)
 - [ ] benchmark: 1 / 2 / 3 / 4 robots, time to full coverage + merged-map wall error (`multi_robot.launch.py`, `multi_robot_multi_slam`); add to the overnight queue once the freeze is understood
-- [x] `scripts/door_zone_manager.py` written: first-come-first-served door zones, holder released after it crosses, stuck holder times out, publishes `/<ns>/door_hold` + `/door_zones/status`; offline selftest passes (two robots head-on, never both inside). NOT wired into launch/CMake; [ ] make Nav2/the explorer obey `door_hold` (speed limit or goal gate), [ ] test in the house with 2 robots
+- [x] `scripts/door_zone_manager.py` written and installed. `multi_robot.launch.py door_zones:=true` starts it (off by default; default zone is the house living-room door). A hold publishes `/<ns>/door_hold` and a 0.001 m/s SpeedLimit on `/<ns>/door_speed_limit` (Nav2 treats absolute 0 as no limit), and the frontier coordinator will not give that robot a new goal. Not run in the house.
 - [ ] multi-robot localization: robot-to-robot relative pose, cross-map consistency check, drift correction between per-robot SLAM maps
 - [ ] robot-to-robot collision handling: shared footprints or priority scheme (today other robots are only lidar obstacles)
 - [ ] fleet recovery: reassign a dead robot's goals, low-battery return to dock (check what `fleet_health.py` / `task_allocator.py` already do first)
 - [ ] RMF (`rmf_fleet.launch.py`) is experimental: verify end to end, then document in `concepts.md` §11b
 - [ ] fleet test maps: Open-RMF `rmf_demos_maps` (hotel: 2 lifts, many doors, 3 fleets / 4 robots; clinic; office; airport_terminal; campus; battle_royale; triple_H), cloned to `~/inspiration/rmf_demos_dl/rmf_demos/` (outside this repo, Apache-2.0). Needs traffic_editor `.building.yaml` -> Gazebo world / occupancy map conversion before use here
 - [ ] other fleet-test sources: MovingAI MAPF grid maps (33 maps: warehouse, room, maze, city, random) downloaded to `~/inspiration/movingai_maps/maps/` (outside this repo; check their licence/citation terms before redistributing); POGEMA not downloaded. Grid-only: good for coordination logic, needs a grid->PGM/world converter for Gazebo
-- [ ] `scripts/cbf_safety_filter.py` (control barrier function, robot-to-robot): written, math tested offline (closed loop stops at 0.80 m), NOT wired into launch/CMake and not run in a sim yet
+- [x] `scripts/cbf_safety_filter.py` (control barrier function, robot-to-robot): written, math tested offline (closed loop stops at 0.80 m). Installed. `multi_robot.launch.py cbf:=true` places it between the velocity smoother and `/<ns>/cmd_vel` (off by default, needs 2 robots). Not run in a sim.
 
 ## Dynamic obstacles / planning / ADAS (added 2026-10-13)
 - [x] global planner comparison queued (navfn Dijkstra, navfn known-only, SmacPlanner2D, Theta*; baseline = navfn A*), simple_rooms + hospital; picked up after the scheduler restarts
 - [x] dynamic obstacle world written: `worlds/dynamic_obstacles.world` (empty room + 3 cylinders, now moved by `scripts/moving_obstacles_gz.py` via the set_pose service, copied from the quadruped project's approach; the TrajectoryFollower plugin was removed; SDF valid, NOT yet run; run the script with the sim's GZ_PARTITION). Queued ob_dyn_rpp/dwb/mppi. [ ] confirm the lidar sees them and they actually move; then add collisions/min-clearance metrics
 - [ ] dynamic obstacles, how (web search 2026-10-13): plain gz `<actor>` has only visuals, so the lidar does not see it. Use a plain model (box/cylinder with collision) driven by gz-sim's `TrajectoryFollower` system (waypoints, loop), or an actor plus a collision workaround. Reference benchmarks to borrow scenarios/metrics from: HuNavSim (arXiv 2305.01303), Arena 4.0 (2409.12471), Arena-Bench; Nav2's precomputed costmap is known to struggle with moving obstacles (2501.02902)
 - [ ] ADAS: no single open ROS 2 package covers ACC + lane keeping + AEB in Gazebo; write small nodes ourselves. References only: AutonomROS (arXiv 2309.02026), 1/10-scale ADAS thesis (Indianapolis)
-- [x] `scripts/adas_acc.py` written: adaptive cruise (time-gap follow) + emergency braking on /scan, offline selftest passes (settles at the 1.4 m target gap, AEB at TTC<1.2 s); NOT wired into launch/CMake, not run in a sim. [ ] lane keeping still to write
-- [ ] ADAS-style functions on the Ackermann robot (`drive_type:=ackermann`, `outdoor.world`): emergency braking (collision monitor already does a basic version), adaptive cruise control (follow a lead vehicle at a time gap), lane keeping / lane centring on a marked road. Each one a small node on `cmd_vel`; the CBF filter (`cbf_safety_filter.py`) is the same idea for robots. Not started
+- [x] `scripts/adas_acc.py` written: adaptive cruise (time-gap follow) + emergency braking on /scan, offline selftest passes (settles at the 1.4 m target gap, AEB at TTC<1.2 s). Installed, and `slam_nav.launch.py adas:=true` puts it on the cmd_vel chain (off by default). Not run in a sim.
+- [x] `scripts/lane_keeping.py` written and installed. `slam_nav.launch.py lane_keep:=true` puts it on the cmd_vel chain (off by default). Not run in a sim.
+- [ ] ADAS on the Ackermann robot in `outdoor.world` is still a sim run. The nodes exist and are off by default: `adas:=true` (time-gap follow + emergency brake) and `lane_keep:=true` (Stanley centring) on `slam_nav.launch.py`. The collision monitor remains the always-on brake. `cbf:=true` on the fleet launch is the robot-to-robot version.
 - [ ] local planners with moving obstacles: MPPI's obstacle critic vs DWB's, plus velocity-obstacle style replanning
 
 ## Gaussian splatting (added 2026-10-13; tooling already in repo: gs_capture, gs_mask_from_splat, gs_speed_mask_from_splat, gs_merge_splats, gs_relocalization_check, gs_semantic_fusion, concepts.md §27-32)
@@ -120,7 +125,7 @@ Cafe weave at 0.5 m/s: KISS-ICP 0.027 m APE, RKO-LIO 0.045 m, LIO-SAM unbounded,
 - [x] drive deadband on the heightmap: wheels spin but the robot does not move below ~0.08 m/s / ~0.3 rad/s, so DWB's near-zero samples spun in place until "Failed to make progress". `nav2_params.yaml` DWB `min_speed_xy: 0.08`, `min_speed_theta: 0.3` (max_vel_x still 0.15)
 - [x] collision_monitor latched STOP (`sensor_dead: true`) because the 2D scan sliced from the 3D lidar is ~100% NaN in open terrain, scan_quality_gate rejected 99.9%, /scan went stale. `slam_nav.launch.py`: scan_gate is auto-disabled for `lidar_type:=3d`
 - [x] `scripts/terrain_traversability.py` (new, in CMake + launched with lidar_type:=3d): IMU-levelled height grid -> `/points_traversability` (blocked cells z=0.3, ground z=0 for clearing); costmap `points` source in `nav2_params.yaml` + `nav2_params_rpp.yaml` now reads it; `rviz/lidar3d.rviz` got Traversability, LocalCostmap, GlobalPlan, LocalPlan displays and follows base_link. [ ] NOT tested on a steep slope (outdoor bowl is gentle, 0% blocked); [ ] mecanum/ackermann/other param files not switched
-- [x] faster Gazebo camera follow (no service for it, it is a topic): `gz topic -t /gui/track -m gz.msgs.CameraTrack -p 'track_mode: FOLLOW, follow_target: {name: "diff_drive"}, follow_offset: {x: -4, z: 2.5}, follow_pgain: 0.5, track_pgain: 0.5'` (resets on relaunch). [ ] put it in the launch file
+- [x] faster Gazebo camera follow is in the launch (`_common.gz_camera_follow`, 4 s after the GUI starts). slam_nav follows `robot_name` (default `diff_drive`); multi_robot follows the first robot. Headless launches skip it. Not checked on a display.
 - [x] worlds: `outdoor_arena.world` (12x12 m, 40 posts r=0.45 every 1.3 m + rocks/crates/barrels/trunks/L-partition) and `outdoor_rocks.world` (same features, no fence); spawn entries added in `_WORLD_SPAWN_DEFAULTS`. The arena run sat at the spawn with the TF freeze + instant false "Reached the goal!" while a second gz sim that is not ours was running (same as the 2026-10-13 "several sims at once" finding). [ ] rerun the arena with nothing else on the machine; rocks world did move (45% explored) but still logged ~1000 TF errors
 - [x] CORRECTION: `tf_freeze_watchdog` was wrongly suggested as a fix today. It cannot see the `tf_help` lines (not on /rosout) and a manual lifecycle RESET deadlocked before; leave `tf_watchdog:=false`
 - [x] outdoor maps: the 2D map is ~all free space (bowl has no walls; RTAB ray-tracing clears to ~22 m), 0.2% occupied specks are slope ground hits in the RTAB grid. Saved cropped + despeckled (blobs < 6 cells) as `maps/map_outdoor.{pgm,yaml,png}`, untouched save as `map_outdoor_raw.*`. RTAB `/cloud_map` had z = 0.0 for every point (not a real 3D terrain map) and `/octomap_occupied_space` was empty, so no 3D terrain model was saved. [ ] get a real 3D map (octomap fixed, or export the RTAB db cloud)
@@ -131,7 +136,7 @@ Cafe weave at 0.5 m/s: KISS-ICP 0.027 m APE, RKO-LIO 0.045 m, LIO-SAM unbounded,
 - [ ] hospital: 147.6k cells is the best so far; a longer run stalled at 98k. Needs the freeze fixed to finish
 - [ ] simple_rooms 96.5k cells · 3.1 cm is installed and in the README (uncommitted)
 - [ ] house in the README is partial (35.7k cells · 11 cm); update when a fuller map exists
-- [ ] other worlds not mapped yet: cafe (open room drifts 0.5–4.8 m), corridor, coverage_100, empty_room, bench rooms, warehouse_depot, tugbot_warehouse, lake_house, multi_terrain
+- [ ] other worlds not mapped yet: coverage_100, tugbot_warehouse, lake_house. (Checked 2026-12-23: `maps/` already holds files for cafe, corridor, empty_room, bench rooms, warehouse_depot and multi_terrain, some from backend-comparison runs; cafe's open room still drifts 0.5–4.8 m, so its map is not a final one.)
 
 ## Controllers
 - [ ] redo the DWB / RPP / MPPI comparison on hospital, house, office, simple_rooms (MPPI runs failed: Fast DDS domain IDs must be ≤ 232)
@@ -144,7 +149,7 @@ Cafe weave at 0.5 m/s: KISS-ICP 0.027 m APE, RKO-LIO 0.045 m, LIO-SAM unbounded,
 - [ ] commit the repo reorganization (docs/, docs/benchmarks/, images/rtabmap/, `local/`, removed duplicate `rtabmap3`) — link check: 48 links, 0 broken
 - [ ] commit README + `concepts.md` §39 + launch changes (`posegraph_autosave` off by default, `min_frontier_size` arg, house world variants)
 - [ ] stage only my own hunks: your older uncommitted work (EKF/UKF, RTAB variants, `slam_debug_monitor`, `aruco_dock`, `station_server`) is mixed into the same files
-- [ ] `tf_freeze_watchdog.py` is experimental and off; either fix its trigger (the controller error never reaches `/rosout`) or delete it
+- [x] `tf_freeze_watchdog.py` stays, and stays off (`tf_watchdog:=false`). The controller line never reaches `/rosout`, and a manual lifecycle RESET deadlocked planner_server during a real freeze. Turning it on would restart a stack that does not come back. Not deleted: the note is the record of that deadlock.
 - [ ] mover/early-stop: a run that ends on "map unchanged for N s" is stalled, not finished; keep the `bbox_fill` check in the gate
 - [ ] shrink `images/` (46 MB tracked)
 

@@ -860,7 +860,7 @@ python3 src/rosnav_bot/scripts/bench_viewpoint_offline.py     # offline comparis
 | `viewpoint_min_new_m2` | 0.2 | ignore goals that would reveal less |
 | `stuck_zone_radius` | 0 (off) | hold back goals near where the robot got stuck; back up further on repeats |
 | `revisit_avoid_radius` | 0 (off) | prefer goals away from places already visited |
-| `plateau_stop_s` | 0 (off) | stop exploring when mapped area stops growing for this long; skipped while any stuck event happened inside the window (stuck stretches look like plateaus); unit-tested, not yet run in a sim |
+| `plateau_stop_s` | 0 (off) | stop exploring when mapped area stops growing for this long; skipped while any stuck event or failed goal (fail count / blacklist) happened inside the window (stuck stretches look like plateaus; replayed on the 2026-12-06 night logs: with this rule use a window of 450 s or more, 0 m2 lost in all 4 long runs, 300 s still lost up to 25 m2); unit-tested, not yet run in a sim |
 | `blacklist_expiry_s` | 0 (off) | let blacklisted goals be tried again after this long |
 
 **Offline** (ideal lidar and driving, no Nav2, 20 candidates; 7 worlds, 8 random starts each, target 90% coverage): `viewpoint` reached the target in 46 of 56 runs, a simplified copy of the `utility` rule in 37. On the 23 starts where every tested variant reached it, goal count was the same (3.9) and distance 23.1 m against 30.1 m.
@@ -1747,6 +1747,7 @@ Gazebo after the fix.
 | `benchmark.py` | SLAM coverage / Nav2 goal / AMCL covariance benchmarks + offline `mode:=report` | `mode`, `label`, `duration_sec`, `out_dir`, `goals_file`, `inputs` |
 | `benchmark_slam.sh` | Headless matrix over `slam_algo` values; wraps `benchmark.py` | env: `WORLD`, `DURATION_S`, `ALGOS`, `OUT_DIR` |
 | `check_odometry.py` | Debug odometry data | — |
+| `sim_preflight.py` | Read-only check before a sim/benchmark: free disk (FAIL <15 GB), MemAvailable (FAIL <3 GB), load (WARN >8), `rosbag2_py` import (use `/usr/bin/python3`), own `ROS_DOMAIN_ID`, leftover gz/rviz2/ros2 and installed ROS nodes on that domain (listed, never killed); exit 1 on FAIL | `python3 scripts/sim_preflight.py` |
 | `nav2_doctor.py` | Why is the robot not moving? TF freeze / dead node / flapping-goal / zero-cmd_vel diagnosis (standalone: github.com/darshmenon/nav2_doctor) | `ros2 run rosnav_bot nav2_doctor.py --ns robot1` |
 | `frontier_explorer.py` jump handling | Frontier clusters are **8-connected** (a diagonal depth-camera FOV edge only touches at cell corners; 4-connectivity shattered it into <5-cell fragments and the explorer declared 'exploration complete' at 5.8% explored). A `map->odom` step of >= `map_jump_cancel_m` (1 m) or `map_jump_cancel_deg` (20) cancels the active goal without blacklisting it — ORB-SLAM3 starts a new Atlas map after tracking loss and the whole map frame jumps (seen: 6.46 m / 67.6 deg); 0 disables | `-p map_jump_cancel_m:=1.0 -p map_jump_cancel_deg:=20.0` |
 | `slam_doctor` (vendored in `tools/slam_doctor`, standalone: `~/slam_doctor`) | Runtime SLAM health for any backend: `map->odom` correction timeline (loop closures), `TRACKING_LOST/FLAP`, `MAP_STALL`, `JUMP_STORM/BIG_JUMP`, `DRIFT_HIGH`, camera `FEATURE_POOR/BLURRED/DARK` (`--image`), `--calibrate DIR` for your own camera. It found the ORB-SLAM3 tracking loss (score 50, 157 corrections, 24 tracker resumes) | `PYTHONPATH=src/rosnav_bot/tools/slam_doctor python3 -m slam_doctor.doctor --hints` |
@@ -1964,6 +1965,10 @@ ros2 run rosnav_bot collision_monitor.py --ros-args \
 # Monitor state:
 ros2 topic echo /collision_monitor/state
 ```
+
+**Velocity-scaled variant (Jazzy, opt-in, 2026-12-23):** `config/nav2_collision_monitor_velocity.yaml` uses Nav2's `velocity_polygon` so the stop/slow box depends on current speed (creep, cruise, rotate-in-place, reverse), which stops a slow robot beside a wall being halted by the box meant for 0.5 m/s.
+Not the default and not referenced by any launch; starting boxes come from the repo's footprint and stop/slow distances. Checked only by `test/test_collision_monitor_velocity_yaml.py` (structure, no gaps/overlaps).
+It has never run in Nav2 or Gazebo.
 
 ---
 
@@ -2555,6 +2560,7 @@ Not for production nav — benchmark against MPPI in `maze`, blog/demo angle. Li
 | `rosnav_bot/rl/frontier_env.py` | `FrontierSelectEnv`: offline Gymnasium env, loads a saved PGM+YAML, semi-MDP (one step = pick a frontier, "travel" there, reveal a scan) |
 | `rosnav_bot/rl/frontier_policy.py` | `FrontierScorer`: per-candidate MLP (Deep-Sets style — no cross-candidate attention), masked-Categorical policy + pooled value head |
 | `scripts/train_frontier_ppo.py` | PPO loop (mirrors `train_ppo.py`), rotates across several saved maps per run for cross-layout generalization |
+| `scripts/map_consistency.py` | Ground-truth-free map score (scans with no tf/odom sample within `--max-tf-age`, default 1 s, are skipped): replays a bag's `/scan` + pose (`--pose-source tf\|odom`) against a saved map, reports endpoint-to-wall distance, 1/2-cell consistency, share in known-free cells and per-10 s buckets (drift), and wall errors from ray-casting each beam (shift x/y, inflation, random spread, wall thickness; shift/inflation are `n/a` when the walls seen face only one way); `--min-consistency` gates. Tests: `test/test_map_consistency.py` |
 
 ```bash
 python3 src/rosnav_bot/scripts/train_frontier_ppo.py --smoke
@@ -3062,7 +3068,7 @@ H = F (height filter, no normals segmentation) with `Grid/RangeMax` 6, `NoiseFil
 
 - `terrain_traversability.py` now also publishes `/points_traversability_risk` (z = graded risk 0..1, 1.0 = at the slope/step blocking limit). The blocking cloud `/points_traversability` is unchanged and still binary (z = `mark_z` or 0), so it is not a height.
 - `nav_terrain_viz.py`: right panel colours terrain by that risk with a labelled colourbar; `-p local3d:=true` draws it as a 3D view (`local_range` m half-width, traversability node `max_range` is 6 m) with the global plan overlaid in green. Offline 3D smoke test on synthetic points only; not yet recorded live.
-- `render_terrain_3d.py`: `--world` draws the world's rocks, `--cx/--cy` centre the crop; `gz_pose_log.py` logs roll/pitch.
+- `render_terrain_3d.py`: `--world` draws the world's rocks, `--cx/--cy` centre the crop; `gz_pose_log.py` logs roll/pitch and `sim_t` (sim time); `z_drift_report.py --sim-time` compares a sim-time estimate against it.
 - Planner options for uneven terrain (literature/search, not integrated): mesh_navigation (mesh-based global planners), ugv_nav4d (MLS + 3D traversability), T-Hybrid A* (2D + 2.5D DEM), NNPP, TRG-planner. Practical Nav2 route: graded terrain cost in the costmap + cost-aware planner.
 - **rough_terrain run, domain 98, 10 waypoints (true gz pose vs Nav2):** Nav2 reported 5 goals SUCCEEDED (to (12,0)) plus 1 timeout and 4 aborts, but the true Gazebo pose never left x 3.5–4.4 m, z 0.96–1.08 m (max |roll| 7.4°, |pitch| 7.3°) over 620 s. The SLAM pose had drifted ~8 m, so the "successes" are not real progress. Same SLAM-drift caveat applies to earlier SLAM-frame goal counts on the hills. Not README material; check ground truth before quoting any terrain goal count.
 - `config/nav2_params_smac2d.yaml` (SmacPlanner2D, `cost_travel_multiplier: 2`) is an untested A/B variant of `nav2_params.yaml`; select with `ROSNAV_NAV2_PARAMS`. The blocking cloud is still binary, so graded terrain cost into the costmap is the open step.
@@ -3485,6 +3491,8 @@ View it live: add a PointCloud2 display on `/cloud_map` in RViz (RViz cannot sav
 Is the map complete? In RViz the 2D `/map` shows unknown cells in grey (grey inside the walls = not mapped yet). For 3D, `cloud_score/` colours the true surface by distance to your map, so red is what is still missing:
 `python3 -m cloud_score my_cloud.ply truth.ply --align --plot-missing missing.png --plot errors.png`
 (`--plot` shows the opposite, map points far from the true surface). `python3 -m cloud_score.mesh my_cloud.ply my.stl` makes a mesh, and `python3 -m cloud_score.mesh_marker /abs/my.stl` shows it in RViz as a Marker on `/mesh_marker`.
+
+**Measured so far (2026-12-23).** `slam_score.py` on a real maze bag (`slam3d_fix`): walls within 10 cm 100%, mean 3.6 cm, 0 ghost cells, 48.3 m travelled, PASS; run it with `/usr/bin/python3` (a venv `python3` cannot import `rosbag2_py`). `cloud_score` on `map_outdoor_rocks_3d.ply` against a truth from `cloud_score/examples/rocks_truth.py` (bowl terrain + world props, spawn-shifted): accuracy 7.9% within 0.1 m, completeness 21.8%, p95 0.92 m, z offset -0.77 m. One drifting scan on a hilly bowl, so this is a baseline; a flat-world rescore needs a 3D cloud plus a box-only truth, and none exists yet.
 
 ### 15. Gaussian Splatting capture
 
