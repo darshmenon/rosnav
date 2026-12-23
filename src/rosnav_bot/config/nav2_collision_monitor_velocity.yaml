@@ -1,0 +1,122 @@
+# OPT-IN, NOT DEFAULT: velocity-scaled collision monitor (Nav2 Jazzy `velocity_polygon`).
+# Not referenced by any launch file; nav2_params_jazzy.yaml is unchanged. NEVER RUN in Nav2 or Gazebo (offline YAML only).
+#
+# Idea: the monitor picks a sub-polygon from the CURRENT velocity, so a robot creeping along a wall
+# is checked against a short narrow box, while 0.5 m/s travel gets the long box.
+# Starting values: robot_radius 0.22 (nav2_params_jazzy.yaml); cruise stop 0.42 m front / 0.30 m half-width
+# (scripts/collision_monitor.py stop 0.42 used by slam_nav.launch.py), cruise slow 0.70 (script slowdown default 0.7),
+# fixed-zone stop 0.30 (config/nav2_collision_monitor.yaml). Other boxes are guesses, to be tuned in sim.
+# Velocity limits tiled (match velocity_smoother): linear [-0.5, 0.5] m/s, theta [-2.0, 2.0] rad/s.
+# Parameter names confirmed against Nav2 docs: <poly>.holonomic, <poly>.velocity_polygons,
+# <poly>.<sub>.points/linear_min/linear_max/theta_min/theta_max (direction_* holonomic only).
+# First matching sub-polygon in `velocity_polygons` wins; boundaries are shared (touching, no gaps).
+# Use: pass this file instead of the collision_monitor block (cmd_vel_in/out topics mirror nav2_params_jazzy.yaml).
+collision_monitor:
+  ros__parameters:
+    base_frame_id: "base_link"
+    odom_frame_id: "odom"
+    cmd_vel_in_topic: "cmd_vel_smoothed"
+    cmd_vel_out_topic: "cmd_vel"
+    state_topic: "collision_monitor_state"
+    transform_tolerance: 0.2
+    source_timeout: 1.0
+    base_shift_correction: True
+    stop_pub_timeout: 2.0
+    polygons: ["VelocityStop", "VelocitySlow"]
+    VelocityStop:
+      type: "velocity_polygon"
+      action_type: "stop"
+      holonomic: false
+      min_points: 4
+      visualize: True
+      enabled: True
+      polygon_pub_topic: "VelocityStop"
+      velocity_polygons: ["reverse", "rotate_cw", "stopped", "rotate_ccw", "creep", "cruise"]
+      reverse:
+        points: "[[-0.05, 0.28], [-0.05, -0.28], [-0.45, -0.28], [-0.45, 0.28]]"
+        linear_min: -0.5
+        linear_max: -0.05
+        theta_min: -2.0
+        theta_max: 2.0
+      rotate_cw:
+        points: "[[0.3, 0.3], [0.3, -0.3], [-0.3, -0.3], [-0.3, 0.3]]"
+        linear_min: -0.05
+        linear_max: 0.05
+        theta_min: -2.0
+        theta_max: -0.1
+      stopped:
+        points: "[[0.3, 0.3], [0.3, -0.3], [-0.3, -0.3], [-0.3, 0.3]]"
+        linear_min: -0.05
+        linear_max: 0.05
+        theta_min: -0.1
+        theta_max: 0.1
+      rotate_ccw:
+        points: "[[0.3, 0.3], [0.3, -0.3], [-0.3, -0.3], [-0.3, 0.3]]"
+        linear_min: -0.05
+        linear_max: 0.05
+        theta_min: 0.1
+        theta_max: 2.0
+      creep:
+        points: "[[0.3, 0.24], [0.3, -0.24], [-0.15, -0.24], [-0.15, 0.24]]"
+        linear_min: 0.05
+        linear_max: 0.2
+        theta_min: -2.0
+        theta_max: 2.0
+      cruise:
+        points: "[[0.42, 0.3], [0.42, -0.3], [-0.15, -0.3], [-0.15, 0.3]]"
+        linear_min: 0.2
+        linear_max: 0.5
+        theta_min: -2.0
+        theta_max: 2.0
+    VelocitySlow:
+      type: "velocity_polygon"
+      action_type: "slowdown"
+      slowdown_ratio: 0.4
+      holonomic: false
+      min_points: 4
+      visualize: True
+      enabled: True
+      polygon_pub_topic: "VelocitySlow"
+      velocity_polygons: ["reverse", "rotate_cw", "stopped", "rotate_ccw", "creep", "cruise"]
+      reverse:
+        points: "[[-0.05, 0.3], [-0.05, -0.3], [-0.7, -0.3], [-0.7, 0.3]]"
+        linear_min: -0.5
+        linear_max: -0.05
+        theta_min: -2.0
+        theta_max: 2.0
+      rotate_cw:
+        points: "[[0.4, 0.4], [0.4, -0.4], [-0.4, -0.4], [-0.4, 0.4]]"
+        linear_min: -0.05
+        linear_max: 0.05
+        theta_min: -2.0
+        theta_max: -0.1
+      stopped:
+        points: "[[0.4, 0.4], [0.4, -0.4], [-0.4, -0.4], [-0.4, 0.4]]"
+        linear_min: -0.05
+        linear_max: 0.05
+        theta_min: -0.1
+        theta_max: 0.1
+      rotate_ccw:
+        points: "[[0.4, 0.4], [0.4, -0.4], [-0.4, -0.4], [-0.4, 0.4]]"
+        linear_min: -0.05
+        linear_max: 0.05
+        theta_min: 0.1
+        theta_max: 2.0
+      creep:
+        points: "[[0.5, 0.3], [0.5, -0.3], [-0.15, -0.3], [-0.15, 0.3]]"
+        linear_min: 0.05
+        linear_max: 0.2
+        theta_min: -2.0
+        theta_max: 2.0
+      cruise:
+        points: "[[0.7, 0.4], [0.7, -0.4], [-0.15, -0.4], [-0.15, 0.4]]"
+        linear_min: 0.2
+        linear_max: 0.5
+        theta_min: -2.0
+        theta_max: 2.0
+    observation_sources: ["scan"]
+    scan:
+      type: "scan"
+      topic: "scan"
+      min_height: 0.15
+      max_height: 2.0
