@@ -107,7 +107,57 @@ def validate_result(r):
             probs.append('contact.min_clearance_m: number or null')
     if not isinstance(r.get('evidence'), dict):
         probs.append('evidence: mapping required')
+    k = r.get('kpis')                       # optional; result files written before the KPIs existed have none
+    if k is not None:
+        if not isinstance(k, dict):
+            probs.append('kpis: mapping')
+        else:
+            for key, v in k.items():
+                if key not in KPI_KEYS:
+                    probs.append(f'kpis.{key}: unknown KPI')
+                elif key == 'personal_space_violated':
+                    if v is not None and not isinstance(v, bool):
+                        probs.append('kpis.personal_space_violated: boolean or null')
+                elif v is not None and not _num(v):
+                    probs.append(f'kpis.{key}: number or null')
+                elif v is not None and key.endswith('_s') and v < 0:
+                    probs.append(f'kpis.{key}: must be >= 0')
     return probs
+
+
+PERSONAL_SPACE_M = 0.5   # footprint-to-person gap under this counts as inside personal space (Arena private zone, THRI PSC)
+KPI_KEYS = ('min_distance_m', 'min_clearance_m', 'personal_space_violated', 'time_in_personal_space_s',
+            'time_to_goal_s', 'frozen_s', 'frozen_fraction', 'goal_error_m')
+
+
+def wilson(k, n, z=1.96):
+    """Wilson score interval (low, high) for k successes in n trials; (None, None) when n is 0."""
+    if n <= 0:
+        return (None, None)
+    p = k / n
+    d = 1 + z * z / n
+    c = (p + z * z / (2 * n)) / d
+    h = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
+    return (max(0.0, c - h), min(1.0, c + h))
+
+
+def kpis_from_crossing(row, personal_space_m=PERSONAL_SPACE_M):
+    """Social-nav KPIs for one crossing row. Everything is derived from fields the old rows already hold;
+    time_in_personal_space_s is the row's `personal_space_s` when the scorer recorded it, else None (no trajectory
+    was stored, so it cannot be rescored)."""
+    t = row.get('time_s')
+    frozen = row.get('frozen_s')
+    mc = row.get('min_clearance_m')
+    cl = row.get('closest') or {}
+    dist = None
+    if cl.get('robot') and cl.get('mover'):
+        dist = round(math.hypot(cl['robot'][0] - cl['mover'][0], cl['robot'][1] - cl['mover'][1]), 3)
+    return {'min_distance_m': dist, 'min_clearance_m': mc,
+            'personal_space_violated': None if mc is None else mc < personal_space_m,
+            'time_in_personal_space_s': row.get('personal_space_s'),
+            'time_to_goal_s': t, 'frozen_s': frozen,
+            'frozen_fraction': round(frozen / t, 3) if frozen is not None and t else None,
+            'goal_error_m': row.get('goal_error_m')}
 
 
 def _outcome(valid, passed):
@@ -123,7 +173,8 @@ def result_from_crossing(row, scenario=None):
             'invalid_reason': row.get('invalid_reason') if not valid else None,
             'contact': {'truth': 'ground_truth', 'judged_by': 'commanded_motion', 'contacts': row['contacts'],
                         'moving_contacts': row['moving_contacts'], 'min_clearance_m': row.get('min_clearance_m')},
-            'outcome': _outcome(valid, bool(row.get('success'))), 'evidence': evidence}
+            'outcome': _outcome(valid, bool(row.get('success'))), 'evidence': evidence,
+            'kpis': kpis_from_crossing(row)}
 
 
 def result_from_blocked(seed, verdict, goal_error_m, control_codes, scenario='blocked_corridor', goal_tolerance=0.5,

@@ -132,3 +132,47 @@ def test_cli_validates_files(tmp_path):
     bad.write_text(json.dumps({'schema': 'result/1'}))
     assert ss.main([str(good)] + FILES) == 0
     assert ss.main([str(bad)]) == 1
+
+
+def test_wilson_interval_known_values():
+    lo, hi = ss.wilson(9, 11)
+    assert (round(lo, 2), round(hi, 2)) == (0.52, 0.95)
+    assert ss.wilson(0, 12)[0] == 0.0 and round(ss.wilson(0, 12)[1], 2) == 0.24
+    assert ss.wilson(5, 5)[1] == 1.0 and ss.wilson(0, 0) == (None, None)
+
+
+def test_crossing_result_carries_kpis():
+    r = ss.result_from_crossing(_row(time_s=16.4, frozen_s=1.6, min_clearance_m=0.39,
+                                     closest={'robot': [2.0, 0.0, 0.0], 'mover': [2.0, 0.6], 't': 3.0}))
+    k = r['kpis']
+    assert ss.validate_result(r) == []
+    assert k['min_distance_m'] == 0.6 and k['personal_space_violated'] is True
+    assert k['frozen_fraction'] == 0.098 and k['time_in_personal_space_s'] is None
+    far = ss.result_from_crossing(_row(min_clearance_m=0.8))
+    assert far['kpis']['personal_space_violated'] is False
+    assert ss.result_from_crossing(_row(time_s=None))['kpis']['frozen_fraction'] is None
+
+
+def test_kpi_validation_and_old_results_without_kpis():
+    r = ss.result_from_crossing(_row())
+    r['kpis']['bogus'] = 1
+    r['kpis']['time_to_goal_s'] = 'x'
+    probs = ss.validate_result(r)
+    assert any('bogus' in p for p in probs) and any('time_to_goal_s' in p for p in probs)
+    r2 = ss.result_from_crossing(_row())
+    del r2['kpis']
+    assert ss.validate_result(r2) == []
+
+
+def test_rescore_table_counts_invalid_apart(tmp_path):
+    sys.path.insert(0, os.path.join(HERE, '..', 'scripts'))
+    import rescore_crossing as rc
+    rows = [_row(seed=i, success=i < 2, moving_contacts=0 if i < 2 else 1, contacts=1) for i in range(4)]
+    rows.append(_row(seed=9, valid=False, invalid_reason='x'))
+    for r in rows:
+        (tmp_path / f"dwb_crossing_s{r['seed']}.json").write_text(json.dumps(r))
+    (tmp_path / 'map_crossing.json').write_text('{}')
+    res = rc.rescore(rc.load_rows(str(tmp_path)))
+    assert len(res) == 5
+    line = [ln for ln in rc.table(res).splitlines() if ln.startswith('| dwb')][0]
+    assert '| 4 | 1 | 2/4 [0.15, 0.85] |' in line

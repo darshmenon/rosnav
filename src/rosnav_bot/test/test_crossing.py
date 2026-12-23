@@ -122,3 +122,11 @@ def test_summary_leaves_invalid_trials_out_of_the_rates():
     table = core.summarize([ok, dict(ok, success=False, moving_contacts=1, contacts=1, min_clearance_m=-0.1),
                             dict(arm='dwb', kind='crossing', valid=False)])
     assert '| dwb | crossing | 2 | 1 | 1/2 | 1/2 | 1/2 | 0/2 | 0.15 | 2.0 |' in table
+
+
+def test_score_records_personal_space_seconds():
+    sc = core.Score((5.0, 0.0))
+    for i in range(5):                       # robot stands still, mover 0.6 m ahead of the footprint front: gap ~0.35 < 0.5
+        sc.add(i * 1.0, (0.0, 0.0, 0.0), (1.05, 0.0), driving=False)
+    sc.add(5.0, (0.0, 0.0, 0.0), (5.0, 3.0), driving=False)
+    assert sc.result(60)['personal_space_s'] == 4.0

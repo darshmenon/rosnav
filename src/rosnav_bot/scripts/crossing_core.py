@@ -14,6 +14,7 @@ MOVER_RADIUS = 0.25                  # models/dynamic_obstacle
 MOVING_SPEED, MOVING_YAW_RATE = 0.03, 0.10   # above either, the robot counts as moving
 SPEED_WINDOW_S = 0.5
 CONTACT_GAP_S = 1.0                  # touches closer together than this are one contact
+PERSONAL_SPACE_M = 0.5              # footprint gap under this is inside personal space
 INTERACTION_M = 1.0                  # a trial where the gap never fell below this did not test anything
 
 
@@ -59,6 +60,7 @@ class Score:
         self.contacts = self.moving_contacts = 0
         self.last_touch = None
         self.frozen_s = 0.0
+        self.personal_space_s = 0.0
         self.reached_s = None
 
     def _moving(self):
@@ -80,6 +82,8 @@ class Score:
         moving = self._moving()
         gap = clearance(robot, mover)
         self.min_clearance = gap if self.min_clearance is None else min(self.min_clearance, gap)
+        if gap < PERSONAL_SPACE_M:
+            self.personal_space_s += dt
         if gap < 0:
             if self.last_touch is None or t - self.last_touch > CONTACT_GAP_S:      # judged when the contact starts
                 self.contacts += 1
@@ -98,7 +102,7 @@ class Score:
                 'contacts': self.contacts, 'moving_contacts': self.moving_contacts,
                 'min_clearance_m': None if self.min_clearance is None else round(self.min_clearance, 3),
                 'interaction': self.min_clearance is not None and self.min_clearance < INTERACTION_M,
-                'frozen_s': round(self.frozen_s, 1)}
+                'frozen_s': round(self.frozen_s, 1), 'personal_space_s': round(self.personal_space_s, 1)}
 
 
 def summarize(rows):
