@@ -553,6 +553,10 @@ class FrontierExplorer(Node):
         # A flat map while the robot was getting stuck is a stall, not a finished map.
         if any(now - t < window for t in getattr(self, '_stuck_times', [])):
             return False
+        # Same for failing goals (replay of the 2026-12-06 night runs: transit and retry stretches
+        # with failures looked flat for 5-10 min, then the map grew again).
+        if any(now - t < window for t in getattr(self, '_fail_times', [])):
+            return False
         old = [a for t, a in hist if now - t >= window]
         return latest - (old[-1] if old else hist[0][1]) < self._plateau_min_gain
 
@@ -2013,6 +2017,9 @@ class FrontierExplorer(Node):
         blacklist it once it exceeds max_frontier_retries, so exploration
         doesn't retry an unreachable point forever."""
         self._register_area_failure(fx, fy)
+        now = time.monotonic()
+        self._fail_times = [t for t in getattr(self, '_fail_times', []) if now - t < 3600.0]
+        self._fail_times.append(now)
         for entry in self._fail_counts:
             if math.hypot(fx - entry[0], fy - entry[1]) < self._revisit_r:
                 entry[2] += 1

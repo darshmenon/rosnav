@@ -810,6 +810,23 @@ def test_plateau_stop_ignores_a_window_with_stuck_events():
     assert flat._plateau_reached() is True
 
 
+def test_plateau_stop_ignores_a_window_with_goal_failures():
+    flat = make_bare(_plateau_stop_s=100.0, _plateau_min_gain=3.0,
+                     _area_history=[(0.0, 50.0), (60.0, 51.0), (120.0, 52.0)], _fail_times=[90.0])
+    assert flat._plateau_reached() is False
+    flat._fail_times = [10.0]
+    assert flat._plateau_reached() is True
+    flat._fail_times = []
+    assert flat._plateau_reached() is True
+
+
+def test_register_failure_records_the_time():
+    node = make_bare(_fail_counts=[], _max_retries=2, _revisit_r=0.3)
+    node._register_area_failure = lambda *a, **k: None
+    node._register_failure(1.0, 1.0)
+    assert len(node._fail_times) == 1
+
+
 def test_blacklist_expiry_lets_a_frontier_be_retried():
     import time as _t
     node = make_bare(_blacklist_expiry_s=10.0, _blacklist_times={(1.0, 1.0): _t.monotonic() - 20},
