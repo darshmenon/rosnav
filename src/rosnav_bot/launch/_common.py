@@ -1613,6 +1613,11 @@ def rtabmap_vslam_node(*, namespace='', localization=False, database_path='',
             'Grid/RangeMax': '6.0',
             'Grid/NoiseFilteringMinNeighbors': '3',
             'Grid/MinClusterSize': '10',
+            # A false loop closure (distant look-alike cafe nodes) used to shift map->odom by ~4.5 m. With wheel odom
+            # this good, any closure that moves the map >1 m is wrong. Clean 5 min cafe runs, camera scan: default 10 and
+            # 12 map jumps, fixed 0 and 0. Lidar scan (H): 12 jumps, wall F1 18.5 -> 0 jumps, 31.7 (one run).
+            'RGBD/MaxLoopClosureDistance': '1.0',
+            'Optimizer/Robust': 'true',
         })
     if variant == 'S':
         # H's visual registration and filters, but the OCCUPANCY GRID comes from /scan instead of the depth cloud.
@@ -1626,11 +1631,6 @@ def rtabmap_vslam_node(*, namespace='', localization=False, database_path='',
             'sync_queue_size': 30,
             'Grid/Sensor': '0',
             'Grid/RangeMax': '6.0',
-            # A false loop closure (distant look-alike cafe nodes) used to shift map->odom by ~4.5 m. With wheel odom
-            # this good, any closure that moves the map >1 m is wrong. Clean 5 min cafe runs: default 10 and 12 map jumps,
-            # with these two 0 and 0 (similar goal counts).
-            'RGBD/MaxLoopClosureDistance': '1.0',
-            'Optimizer/Robust': 'true',
         })
     if variant == 'C':
         params.update({

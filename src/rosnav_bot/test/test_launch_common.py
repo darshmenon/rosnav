@@ -198,7 +198,9 @@ def test_vslam_variant_s_is_registered_and_builds_a_valid_node():
     block = block[:block.index("if variant == 'C':")]
     assert "'Grid/Sensor': '0'" in block and "'subscribe_scan': True" in block
     assert 'Reg/Strategy' not in block                  # keeps H's visual registration, no ICP
-    assert "'RGBD/MaxLoopClosureDistance': '1.0'" in block and "'Optimizer/Robust': 'true'" in block
+    shared = open(os.path.join(os.path.dirname(__file__), '..', 'launch', '_common.py')).read()
+    shared = shared[shared.index("if variant in ('H', 'S'):"):shared.index("if variant == 'S':")]
+    assert "'RGBD/MaxLoopClosureDistance': '1.0'" in shared and "'Optimizer/Robust': 'true'" in shared   # H and S
 
 
 def test_resolve_vslam_variant_auto_picks_s_only_for_camera_scan():
