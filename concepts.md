@@ -268,6 +268,34 @@ ros2 launch rosnav_bot slam_nav.launch.py slam:=false slam_algo:=vslam \
   rtabmap_db:=src/rosnav_bot/maps/rtabmap_cafe.db   # RTAB replaces AMCL
 ```
 
+### Camera-only obstacle sensing (`scan_source:=camera`)
+
+`scripts/depth_to_scan.py` turns the RGB-D depth image into `/scan_raw`, so Nav2, the laser filters and
+the frontier explorer run with the lidar bridge entry dropped. Unlike the stock `depthimage_to_laserscan`
+(one image row), every pixel is projected with the camera pitch and mount height; floor points are
+discarded and only points 0.08-0.9 m above the floor count, nearest per bearing bin. Needs numpy only, so it
+runs on Humble and Jazzy (checked in `ros:jazzy-ros-base`). The camera FOV is 90 deg, so expect more spin recoveries than with a 360 deg lidar.
+
+```bash
+ros2 launch rosnav_bot slam_nav.launch.py slam_algo:=vslam scan_source:=camera world_name:=cafe explore:=true
+```
+
+Headless check 2026-12-25 (cafe, one run, domain 231, about 2 min): 4 frontier goals reached, map reached ~30k known cells (222x215). Not yet compared with the lidar baseline or scored against truth. Unit tests: `test/test_depth_to_scan.py`.
+
+**Same-duration A/B (cafe, 330 s each, one run each, `slam_algo:=vslam`):** lidar scan 48,951 known cells / 3 goals; depth-camera scan 51,079 known cells / 6 goals. Scored with `nav_explore_eval score --align --rotate`: coverage 28.4% (lidar) vs 35.9% (camera), wall F1 11.7 vs 16.6, signed wall offset -0.01 vs +0.02 m. Those scores used a truth map built WITHOUT the cafe model (an empty rectangle), so they only compare the two runs. Build the real one with `nav_explore_eval truth-from-world src/rosnav_bot/worlds/cafe.world --out T --model-path src/rosnav_bot/models/fuel` (116.9 m2 explorable, real walls and tables); rescored numbers are in the H-vs-S note. Single runs: not proof that the camera is better.
+
+**Odometry variance (RTAB-Map, TF odometry).** RTAB-Map assumes a constant variance (`odom_tf_linear_variance` / `_angular_`, default 0.001, 3 cm sigma) and rejects a loop closure when a link's graph error exceeds `RGBD/OptimizeMaxError` (3) sigma (`CoreWrapper.cpp`, `Rtabmap.cpp`, read by a research agent on `humble-devel` / 0.21.4, so line numbers are approximate). `RTAB_ODOM_VAR` env overrides it. A/B 0.001 vs 0.01 (cafe, camera scan, 4 min, two runs each): run 1 favoured 0.01 (rejected closures 9 -> 0), the repeat reversed it (4 -> 28), so the effect is smaller than run-to-run noise and the default stays 0.001. `scripts/odom_variance_calibrator.py` measures the real per-link odometry error against `/ground_truth` and recommends `(p99 error / 3)^2`; in the sim the error is 0.2 cm median / 0.3 cm p99 per 10 cm link, so it recommends the 0.001 floor: the sim's wheel odometry is not what rejects closures, the visual links are. On a real robot with slip it would give a larger value. Tests: `test/test_odom_variance_calibrator.py`.
+
+**Camera exploration options (unit-tested, NOT yet measured in the sim; both default off).** `goal_yaw_mode:=best_view` sends each frontier goal with the heading whose occlusion-aware cone (`info_gain_fov:=1.57` for the 90 deg camera) sees the most unknown space instead of identity (`scripts/camera_explore.py::best_goal_yaw`, hook `FrontierExplorer._goal_yaw`). `track_blind_weight:=N` (needs `feature_viz:=true`) learns where visual tracking was OK/WEAK/LOST per place and heading from `/track_quality` and subtracts `N * mean blindness along the straight approach` from a frontier's score (`TrackQualityMap`). The ideas follow recent perception-aware / limited-FOV exploration papers (arXiv 2603.15605, 2302.02293) but the combination here (online-learned, heading-dependent, ground robot, any SLAM backend) was not found in the sources read; that is not an exhaustive search. No code was copied from those papers (FUEL and iRotate are GPL). Tests: `test/test_camera_explore.py`, two hook tests in `test/test_frontier_explorer.py`.
+
+*Overlap, 2026-12-25:* another session added `scripts/trackability_core.py` / `trackability_map.py` (`trackability_weight` in `frontier_coordinator.py`, world-fixed grid, no heading, also drives a speed scale). `track_blind_weight` is the single-robot, heading-dependent variant. Both are opt-in, default off, and neither is measured in the sim yet; pick one after a recorded comparison.
+
+**`vslam_variant:=S`** = variant H with the occupancy grid built from `/scan` (use with `scan_source:=camera`). Compared with H in the cafe (4 min each, `scan_source:=camera`) and scored against the REAL cafe truth (`--model-path src/rosnav_bot/models/fuel`), 3 valid runs each (H run 1 was redone after an invalid first try: another launch shared its ROS domain). Wall F1 S 33.1 / 43.7 / 26.0 (mean 34.2) vs H 22.6 / 25.4 / 18.8 (mean 22.3); false-free walls S 4.2 % vs H 23.9 % (mean); `map->odom` jumps per run S 1 / 0 / 2 vs H 4 / 6 / 5; rejected loop closures S 2 / 4 / 0 vs H 1 / 37 / 10. H covers more area (about 56 % vs 40 %), but part of it is real walls marked free. Another session independently saw H's map->odom jumps ((-1.9,-1.1,45 deg) then (-4.2,-8.2,-175 deg)). So **`vslam_variant:=auto` (the new default) picks S with `scan_source:=camera` and H otherwise** (`_common.resolve_vslam_variant`); set the letter explicitly to override. Smoke-tested once with the default: variant=S, 3 goals accepted, 0 dead processes. Three runs per arm on one world: indicative, not proof. **S does not remove the jumps:** a separate session ran S with `RTAB_ODOM_VAR=0.01`, max speed 0.3, 150 s: `map->odom` stayed ~0 for ~100 s, then jumped to y=-4.1 m and settled at (0.09, -3.86, 4.6 deg), with doubled walls. So a late large loop-closure correction after visual drift is still open; the next step is to find which link causes it (log RTAB-Map's loop-closure id pair and the odometry drift just before it).
+
+**Scan gate and +inf:** `scan_quality_gate` counts every non-finite beam as bad, which suits a 360 deg lidar but rejected clear 90 deg camera views (all +inf, 17.6% of scans in one recording). `inf_is_free:=true` (set automatically for `scan_source:=camera`) counts +inf as a valid free return; NaN (no depth return) is still unknown and still rejected when most of the scan is NaN. Tests: `test/test_scan_quality_gate_inf.py`.
+
+`feature_viz:=true` (`scripts/feature_track_viz.py`) draws ORB features, RANSAC-filtered frame-to-frame tracks, a TRACKING OK/WEAK/LOST state and a mini-map of the camera scan on `/features_image`; `feature_video:=/path.mp4` records it (fragmented mp4, playable even if the run is killed). Test: `test/test_feature_track_viz.py`. Signed wall offset (`wall_offset_mean_m`, `wall_mad_m`, `wall_stray_pct`) is now part of `nav_explore_eval` scores.
+
 ### Multi-sensor RTAB-Map (`slam_algo:=multisensor`)
 
 One RTAB-Map node: RGB-D **and** lidar (`Grid/Sensor=2`, ICP `Reg/Strategy=1`).
@@ -342,8 +370,8 @@ EKF vs UKF is the same pattern with `mode:=accuracy` and
 into visible-area growth, `cafe_slam_slam.json`. No issues.
 
 Ran `mode:=nav` on `cafe` (`slam:=false`, AMCL) and found two real gotchas:
-1. `src/rosnav_bot/config/waypoints.yaml` referenced above **does not exist** —
-   `_load_goals()` silently falls back to a hardcoded generic square
+1. `src/rosnav_bot/config/waypoints.yaml` referenced above **did not exist** at the time (a small sample, `waypoints: [[x, y, yaw_deg], ...]` or `locations.yaml` names, was added 2026-12-26: a 1 m square near the map origin, edit it for your world) —
+   when the file is missing `_load_goals()` silently falls back to a hardcoded generic square
    `(2,0)→(2,2)→(0,2)→(0,0)`. In `cafe` that path runs through furniture near
    spawn; the robot got physically wedged (`controller_server: Failed to make
    progress`, zero twist, explore_lite also gave up early against the same
@@ -862,6 +890,27 @@ python3 src/rosnav_bot/scripts/bench_viewpoint_offline.py     # offline comparis
 | `revisit_avoid_radius` | 0 (off) | prefer goals away from places already visited |
 | `plateau_stop_s` | 0 (off) | stop exploring when mapped area stops growing for this long; skipped while any stuck event or failed goal (fail count / blacklist) happened inside the window (stuck stretches look like plateaus; replayed on the 2026-12-06 night logs: with this rule use a window of 450 s or more, 0 m2 lost in all 4 long runs, 300 s still lost up to 25 m2); unit-tested, not yet run in a sim |
 | `blacklist_expiry_s` | 0 (off) | let blacklisted goals be tried again after this long |
+
+**Stall, repeat-failure and finish controls (`frontier_explorer.py` node parameters; read from code, not yet measured in a sim):**
+
+| Parameter | Default | Effect |
+|---|---|---|
+| `failed_frontier_growth` | 0.5 (0 = off) | a failure within the radius of an already-failed spot adds this many metres to that spot's suppression radius (capped at `failed_frontier_max_radius`), refreshes its cooldown and counts the repeat, instead of adding a new entry |
+| `nav_progress_min_delta_m` | 0.15 | Nav2 `distance_remaining` must improve by at least this much to count as progress; smaller gains are tracked but do not reset the stall clock |
+| `nav_stall_timeout_s` | 30.0 (0 = off) | cancel the current goal (counted as a failure) when `distance_remaining` has not improved by the delta above for this long |
+| `goal_switch_margin` | 0.15 (0 = off) | keep the current goal (a frontier within 0.5 m of it) unless a rival beats its score by more than `margin * abs(score)`; stops flip-flopping between near-equal frontiers |
+| `post_goal_settle_s` | 0.0 (off) | after a goal is reached, hold new goals for this long so the map and costmap catch up |
+| `fall_signal_topic` | `''` (off) | `std_msgs/Bool` topic meaning "robot has fallen"; empty disables the whole fall handler |
+| `fall_recover_s` | 5.0 | goals stay held until the signal has been False this long; a flicker back to True restarts the timer |
+| `fall_give_up_s` | 120.0 (0 = never) | if the signal stays True this long, exploration finishes with `_finish_reason` `robot_fallen` |
+
+Fall behaviour (`_fall_cb`, `_handle_fall`): on True with a goal active the goal is cancelled and a `fall` event is logged; the cancel never counts toward retries, the blacklist or the failed-frontier radius. New goals are held while the signal is True and for `fall_recover_s` after it clears; on recovery a `resume` event is logged. Giving up after `fall_give_up_s` ends with `_finish_reason` `robot_fallen`. We define no thresholds: the Bool publisher must come from outside, nothing publishes it yet, and this has not been run in a sim (read from the code only).
+
+`walker_speed_cap.py` (provisional, not applied anywhere): reads a command-ladder CSV and recommends the lowest command that reached its goal with no falls, never at or below a command that stalled (mean actual speed under 0.06 m/s). Command is not speed. On the Go2 Gazebo ladder (3 trials per cell) command 0.1 stalls, 0.2 reached 3 of 3 with no falls (actual about 0.39 m/s), and 0.3, 0.4 and 0.5 each had 1 fall of 3; a separate 10-trial run at command 0.4 fell 8 of 10. Three trials per cell is too thin to call 0.2 safe. The snippet it writes is `config/nav2_walker_speed_cap_provisional.yaml` (0.2, not loaded by any launch file).
+
+Fall detection limits: the Go2 stack (quadruped-dog-rl) exposes no tilt or rate data, so a pre-fall detector is not yet supportable. A base-height check can only be a weak warning: healthy runs sit at 0.257-0.266 m while falls occur at 0.20-0.26 m, so the ranges overlap.
+
+`_finish_reason` records why exploration ended: `no_frontiers` (none left or none reachable), `plateau` (`plateau_stop_s` rule) or `all_suppressed` (frontiers remain but every one is suppressed by past failures). On shutdown the node publishes it once on the latched (transient-local, reliable, depth 1) topic `exploration_status` (`std_msgs/String`, JSON), e.g. `{"reason": "no_frontiers", "coverage": 0.93, "free_area_m2": 210.4, "goals_reached": 31, "elapsed_s": 842.0}`. `coverage` is `null` unless `explorable_area_m2` is set; `reason` is `unknown` if the node stopped before finishing. Read it with `ros2 topic echo /exploration_status --once` (late joiners still get it).
 
 **Offline** (ideal lidar and driving, no Nav2, 20 candidates; 7 worlds, 8 random starts each, target 90% coverage): `viewpoint` reached the target in 46 of 56 runs, a simplified copy of the `utility` rule in 37. On the 23 starts where every tested variant reached it, goal count was the same (3.9) and distance 23.1 m against 30.1 m.
 
@@ -3218,7 +3267,7 @@ After both: cafe, 3 robots, 300 s, exploration finished (0 frontiers left), 28 g
 
 ## Running the tests
 
-`src/rosnav_bot/scripts/run_tests.sh` runs every unit test with no simulator or GPU: the rosnav tests, then each vendored tool (`nav2_fault_inject`, `slam_doctor`, `nav_explore_eval`) as its own pytest session, and exits non-zero on any failure. Extra arguments go to pytest (`run_tests.sh -k frontier`). It sources `/opt/ros/humble` or `jazzy` if ROS is not already sourced. Tests needing an optional package (rclpy, OpenCV, matplotlib) skip with a reason. `--group exploration|navigation|tools|other|fault_inject|slam_doctor|explore_eval` runs one slice. CI runs 12 parallel checks (build + colcon tests, five static checks from `check_static.py`, four rosnav test slices, and the three tool suites) so a failure names the area. The slices together cover every test once (`other` is the catch-all). `check_static.py --only closure` flood-fills every box-built world from its spawn point and fails if it reaches the outside (mesh/include worlds and the open outdoor worlds skip); it found open corridor ends in `hospital` and `office`, now closed with a wall segment each. Checked in a clean `ros:humble` container on 2026-11-09: 324 tests pass (220 rosnav, 33 + 23 + 48 tools).
+`src/rosnav_bot/scripts/run_tests.sh` runs every unit test with no simulator or GPU: the rosnav tests, then each vendored tool (`nav2_fault_inject`, `slam_doctor`, `nav_explore_eval`) as its own pytest session, and exits non-zero on any failure. Extra arguments go to pytest (`run_tests.sh -k frontier`). There is no dev requirements file and `pytest-timeout` is not installed, so `pytest --timeout=...` fails with an unrecognised-argument error; bound a run with the shell instead: `timeout 500 python3 -m pytest src/rosnav_bot/test -q` (or `timeout 500 src/rosnav_bot/scripts/run_tests.sh`). It sources `/opt/ros/humble` or `jazzy` if ROS is not already sourced. Tests needing an optional package (rclpy, OpenCV, matplotlib) skip with a reason. `--group exploration|navigation|tools|other|fault_inject|slam_doctor|explore_eval` runs one slice. CI runs 12 parallel checks (build + colcon tests, five static checks from `check_static.py`, four rosnav test slices, and the three tool suites) so a failure names the area. The slices together cover every test once (`other` is the catch-all). `check_static.py --only closure` flood-fills every box-built world from its spawn point and fails if it reaches the outside (mesh/include worlds and the open outdoor worlds skip); it found open corridor ends in `hospital` and `office`, now closed with a wall segment each. Checked in a clean `ros:humble` container on 2026-11-09: 324 tests pass (220 rosnav, 33 + 23 + 48 tools).
 
 ## 46. Multi-robot SLAM landscape (2026-11-11, from papers, not our runs)
 
@@ -3466,7 +3515,16 @@ head-on trial.
 
 Arms: `dwb` is the default launch (with the custom `collision_monitor.py`); `dwbfp` adds `dwb_footprint:=true`, which
 makes DWB score the whole footprint (`ObstacleFootprint`) instead of the centre cell; `cv` adds the constant-velocity
-keepout mask; `mppi` switches controller. The Nav2 collision monitor arm is not wired. No comparison results yet.
+keepout mask; `mppi` and `rpp` (added 2026-12-26, not yet run) switch the controller. The Nav2 collision monitor arm is not wired.
+
+**Results (reports/crossing_v2_rescored_result1.json, rescored 2026-12-24; per-arm scoring and caveats in `docs/CONTROLLER_RESULTS_SURVEY.md`).**
+On `crossing`, the `cv` arm (DWB plus the constant-velocity keepout) beats plain `dwb`: `cv` passed 9 of 11 valid
+trials against 1 of 14 for `dwb`, and on the seeds both ran, 7 seeds were passed only by `cv` and none only by `dwb`
+(exact one-sided p about 0.008, computed by hand, not by the gate). `dwbfp` (footprint check) was 2 of 15, no better
+than `dwb`. **`head_on` is unsolved by every arm**: 0 of 12 to 15 for `dwb`, `dwbfp` and `cv`, and 0 of 2 for `mppi`.
+Caveats: one world (`empty_room`) and one mover speed (0.3 m/s); 15 seeds at most per arm, `cv` has only 12 of them;
+`mppi` has 5 trials in total (crossing 3 of 3, head-on 0 of 2), too few to compare; there is no RPP arm. The scoring
+rule used afterwards was written after the counts were known, so the verdicts are descriptive.
 
 `scripts/tool_checks.sh` records `nav2_doctor` (and optionally `percept_doctor`) beside each trial from local
 checkouts; `TOOLS=0` turns it off. It never changes a score. Both tools stay silent until `/clock` publishes.
@@ -3479,6 +3537,8 @@ cost in a small sampling controller, one mover, 10 seeds x 2 trial kinds. Moving
 avoidance 13 / 29.6 s, stop-and-wait 0 / 22.4 s, velocity obstacle 0 / 23.8 s, time-to-collision cost 0 / about 40 s,
 shadow cost 2-5 / about 39 s. Neither cost beats stop-and-wait here. Several movers and narrow spaces are untested, and
 this says nothing about real Nav2 MPPI.
+
+`ttc_cost` shape: zero when every rollout step stays `SAFE_GAP` clear of every track; otherwise `weight * (urgency^2 + 2*depth + dwell)`, plus `4*weight` for any real overlap (gap < 0). `urgency` is how early the first violation comes (1 at step 0, 0 at the horizon). `depth` is the worst penetration into the safe gap (the minimum gap over the rollout), normalised and capped at contact. `dwell` is the time-averaged penetration over the rollout, so leaving the gap quickly costs less than staying in it. The depth and dwell terms keep samples that all violate at step 0 distinguishable, so braking or opening the gap beats driving on.
 
 ## Appendix: moved from the README
 
@@ -3642,3 +3702,11 @@ ros2 run rosnav_bot rl_policy_node.py --ros-args \
 `train_ppo.py` defaults to a pure-PyTorch PPO (`--backend torch`). `--backend sb3` needs a working stable-baselines3 build.
 
 ---
+
+## Camera navigation tools: trackability, click-to-goal, GUI (2026-12-25)
+Offline-built and unit-tested; none of it has run in a sim yet.
+- **Trackability map** (`scripts/trackability_core.py`, `trackability_map.py`, `trackability:=true`): a world grid of where the camera kept or lost visual features, painted from `/track_quality` (1 OK, 0.5 WEAK, 0 LOST, published by `feature_track_viz.py`). Publishes `/trackability` (RViz, 0 tracked .. 100 lost) and `/trackability_speed_limit`. `frontier_coordinator.py` can penalise frontiers there with `trackability_weight` (default 0 = off). Another session's `camera_explore.py` keeps a heading-aware version for `frontier_explorer.py`; both are opt-in, the sim decides. Related work found: perception-aware UAV exploration; no Nav2 layer doing this was found, novelty not proven.
+- **Click-to-goal** (`scripts/click_to_goal.py`, `click_goal:=true`): a click in the camera image (rqt_image_view "publish mouse click") plus the depth under it becomes a goal 0.5 m short of the point, snapped to a free cell of the global costmap.
+- **Visual Nav GUI** (`scripts/visual_nav_gui.py`; `--demo` needs no ROS): camera and map panels, both click-to-go, tracking/speed/pose chips, Cancel. RViz: `rviz/visual_nav.rviz`.
+- **Camera Nav2 params** (`apply_camera_scan_mode`, with `scan_source:=camera`): local window 8 m, scan raytrace capped at 3 m.
+- **Scoring a camera run**: `slam_score --ate` (bag path checked on a real maze bag: ATE 0.002 m aligned, 1.8 m unaligned = spawn offset, not drift), `nav_explore_eval` signed `wall_offset_mean_m`, and `scripts/track_quality_report.py BAG` for tracked % and lost events.

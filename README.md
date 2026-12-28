@@ -13,15 +13,16 @@
 
 ---
 
-**One launch command gives you a robot that maps and navigates a Gazebo world on its own.** rosnav is a ROS 2 navigation stack built on Nav2 for Humble and Jazzy. You choose the SLAM backend (SLAM Toolbox, RTAB-Map, ORB-SLAM3 or Cartographer), the controller (DWB, MPPI or Regulated Pure Pursuit) and the odometry filter (EKF or UKF), and run it on a diff-drive, mecanum or Ackermann robot, alone or as a fleet with frontier exploration, Hungarian goal allocation and map merging.
+**One launch command gives you a robot that maps and navigates a Gazebo world on its own.** rosnav is a ROS 2 navigation stack built on Nav2 for Humble and Jazzy. You choose the SLAM backend (SLAM Toolbox, RTAB-Map, ORB-SLAM3 or Cartographer), the controller (DWB, MPPI, Regulated Pure Pursuit or MPC) and the odometry filter (EKF or UKF), and run it on a diff-drive, mecanum or Ackermann robot, alone or as a fleet with frontier exploration, Hungarian goal allocation and map merging.
 
 | <img src="images/hospital_explore_timelapse.gif" alt="Time-lapse of frontier exploration in the hospital world, shown in RViz" width="420"> | <img src="images/rough_terrain_mesh_route.gif" alt="Robot driving over slopes along a route from a mesh planner" width="420"> |
 |:---:|:---:|
-| Hospital exploration in RViz | Outdoor navigation |
+| Hospital exploration in RViz | Following a mesh-planned route over slopes, steered by the simulator's true pose |
 
 | Feature | What you get |
 |---|---|
 | SLAM | SLAM Toolbox, RTAB-Map (2D, 3D lidar, RGB-D), ORB-SLAM3, Cartographer |
+| Visual SLAM and camera navigation | RTAB-Map RGB-D and ORB-SLAM3 SLAM, a camera-only obstacle scan (`scan_source:=camera`, no lidar data), a live feature-tracking overlay (`feature_viz:=true`) |
 | Controllers | DWB, MPPI, Regulated Pure Pursuit, MPC |
 | Odometry filter | EKF or UKF (`localization_filter:=ukf`) |
 | Robots | diff-drive, mecanum, Ackermann (one or a fleet) |
@@ -29,6 +30,16 @@
 | Fleet | frontier exploration with Hungarian goal allocation, map merging, convoy and leader-follower formations |
 | Benchmarks | `benchmark.py mode:=nav\|accuracy\|slam` compares controllers, filters and SLAM modes and writes an HTML dashboard |
 | Run it | from source on Ubuntu, or with `docker compose up --build rosnav` |
+
+**Visual SLAM and camera navigation**: map and navigate from the RGB-D camera alone.
+
+<img src="images/camera_nav_features.gif" alt="ORB features and tracks on the robot camera while it explores the cafe" width="300">
+
+```bash
+ros2 launch rosnav_bot slam_nav.launch.py slam_algo:=vslam scan_source:=camera feature_viz:=true world_name:=cafe explore:=true
+```
+
+Details and the lidar comparison: [camera-only obstacle sensing](#camera-only-obstacle-sensing-no-lidar-scan-cafe), [RTAB-Map visual SLAM](#rtab-map-visual-slam-rgb-d-cafe), [ORB-SLAM3](#orb-slam3-sidecar-cafe).
 
 **Quickstart** (needs the apt packages from [1. Install](#1-install) first):
 
@@ -40,9 +51,7 @@ ros2 launch rosnav_bot slam_nav.launch.py world_name:=hospital explore:=true
 
 A fleet: `ros2 launch rosnav_bot multi_robot.launch.py robot_count:=3`.
 
-**More demos** (all in `images/`): [convoy and leader-follower formations](images/convoy_leader_follower.gif) · [two-robot map merging in the cafe](images/cslam_map_merging_cafe.gif) · [a robot building a map of the cafe in RViz](images/amr_mir100_cafe.gif). Each is several MB.
-
-Install steps are in [1. Install](#1-install).
+**More demos** (all in `images/`): [convoy and leader-follower formations](images/convoy_leader_follower.gif) · [two-robot map merging in the cafe](images/cslam_map_merging_cafe.gif) · each is a few MB.
 
 What sets it apart is how it is checked. Results are scored against simulator ground truth, failures stay in the write-up, and every number says what it does not show. Benchmarks and the failures behind them are in [concepts.md](concepts.md).
 
@@ -54,6 +63,7 @@ What sets it apart is how it is checked. Results are scored against simulator gr
 **Get started**
 - [1. Install](#1-install) (incl. [Docker](#docker-alternative-to-the-install-above))
 - [2. Map · save · navigate](#2-map--save--navigate)
+- [Visual SLAM and camera navigation](#camera-only-obstacle-sensing-no-lidar-scan-cafe)
 
 **Navigation & platforms**
 - [3. Controllers, SLAM backends & benchmarking](#3-controllers-slam-backends--benchmarking) (incl. [social navigation](#social-navigation-among-pedestrians) · [decentralized multi-robot](#decentralized-every-robot-its-own-goal))
@@ -99,8 +109,8 @@ sudo apt install -y \
 #   sudo apt install ros-humble-rtabmap-ros ros-humble-cartographer-ros
 
 git clone https://github.com/darshmenon/rosnav.git ~/rosnav
-cd ~/rosnav && colcon build --symlink-install
-source /opt/ros/humble/setup.bash && source install/setup.bash
+cd ~/rosnav
+source /opt/ros/humble/setup.bash && colcon build --symlink-install && source install/setup.bash
 ```
 
 ### Docker (alternative to the install above)
@@ -149,6 +159,8 @@ Or let the robot explore alone: add `explore:=true` to the launch above.
 |:---:|:---:|:---:|
 | <img src="images/frontier_maps/hospital.gif" width="260"> | <img src="images/frontier_maps/house.gif" width="200"> | <img src="images/frontier_maps/simple_rooms.gif" width="240"> |
 | 133.1k cells · 3.4 cm | 47.0k cells · 12.7 cm | 98.3k cells · 3.7 cm |
+
+*Cell counts and errors under each GIF are for the saved maps; the counter inside a GIF is from its recording run.*
 
 Ready-made maps: `src/rosnav_bot/maps/map_{cafe,hospital,house,simple_rooms}.yaml` (+ [RTAB-Map 3D views](#rtab-map-visual-slam-rgb-d-cafe)) — skip exploring and [navigate on them directly](#c--navigate-on-the-saved-map).
 
@@ -208,18 +220,6 @@ Multi-robot explore runs also autosave to `~/.ros/rosnav_maps/`. Multi-SLAM (`sl
   <br/><sub>Nav2 patrol on the prebuilt hospital map (<code>slam:=false controller:=rpp</code>) · green = global plan</sub>
 </p>
 
-| Swap | Corridor (1.5 m) | Pedestrian hall |
-|:---:|:---:|:---:|
-| <img src="images/decentral_gz/swap_4.gif" alt="4 robots swapping places in Gazebo with Nav2" width="240"> | <img src="images/decentral_gz/corridor_4.gif" alt="4 robots interchanging through a 1.5 m corridor in Gazebo with Nav2" width="330"> | <img src="images/decentral_gz/crowd_4.gif" alt="4 robots crossing a pedestrian hall in Gazebo with Nav2" width="250"> |
-| 4 robots swap places | 4 robots interchange | 4 robots cross a hall of walkers |
-
-<sub>Live in Gazebo + Nav2 (`controller:=decentral decentral_ctrl:=vo`, 3x speed) · all goals reached, 0 robot collisions · [original corridor video (real speed)](images/decentral_gz/corridor_4.mp4)</sub>
-
-<p align="center">
-  <img src="images/decentral_gz/swap4_vo_vs_mppi_prior.gif" alt="4 robots swapping places in Gazebo: vo (left) vs mppi_prior (right)" width="560"/>
-  <br/><sub>Same 4-robot swap, two controllers: sampled velocity obstacle (<code>vo</code>, left) vs MPPI with a velocity-obstacle prior + yield rule (<code>mppi_prior</code>, right)</sub>
-</p>
-
 ---
 
 ## 3. Controllers, SLAM backends & benchmarking
@@ -273,7 +273,7 @@ Route Server lanes (cafe): `route_graph:=auto`; make a graph for any map with `s
 
 ![social navigation demo](assets/social_nav/nav_showcase.gif)
 
-Own `RiskPlanner` (not Nav2's controller) with learned, conformal-uncertain pedestrian prediction. Offline, 10 seeds, 16 pedestrians (rerun after the `sigma_scale` fix): 10% collisions vs 100% for a reactive planner, both 70% success. In Nav2 the same predictions only shape the costmap (`dynobs_pipeline:=external`); `controller:=` still drives. Details: `concepts.md` §47.
+Own `RiskPlanner` (not Nav2's controller) with learned, conformal-uncertain pedestrian prediction. Offline, 10 seeds, 16 pedestrians (rerun after the `sigma_scale` fix): 10% collisions vs 100% for a reactive planner, both reach the goal in 70% of runs (a run that collided still counts if it got there). In Nav2 the same predictions only shape the costmap (`dynobs_pipeline:=external`); `controller:=` still drives. Details: `concepts.md` §47.
 
 #### Benchmark and adversarial crowds
 
@@ -288,8 +288,6 @@ Reactive vs predictive vs risk planners, 15 seeds, 4–24 pedestrians: the risk 
 
 *Trails = recent path, stars = goals, orange rings = pedestrian personal space. No central planner: sampled velocity obstacle (`vo`) and MPPI with a velocity-obstacle prior + yield rule (`mppi_prior`) beat plain goal-seeking, which collides 19 times per run in the swap. Centralized PP/ECBS stays more reliable on random grids. Run: `python3 src/rosnav_bot/scripts/decentral_nav_sim.py bench` (details in [concepts.md](concepts.md)).*
 
----
-
 Each robot keeps its Nav2 planner and goal (`navigate_to_pose`); `decentral_nav_node.py` replaces only the local controller: it follows the robot's `/plan`, reads the neighbours' `/odom`, and publishes `cmd_vel_nav` (diff-drive, same slot the MPC controller uses).
 
 ```bash
@@ -301,6 +299,18 @@ ros2 action send_goal /robot2/navigate_to_pose nav2_msgs/action/NavigateToPose "
 ```
 
 *Status: experimental. Live in Gazebo + Nav2 with `vo`: 4-robot swap, 4-robot 1.5 m corridor interchange and a 4-robot pedestrian hall all reached every goal with 0 robot collisions; `mppi_prior` is not reliable live yet (corridor 1/2) and 8 robots did not boot under load — details in [concepts.md](concepts.md).*
+
+| Swap | Corridor (1.5 m) | Pedestrian hall |
+|:---:|:---:|:---:|
+| <img src="images/decentral_gz/swap_4.gif" alt="4 robots swapping places in Gazebo with Nav2" width="240"> | <img src="images/decentral_gz/corridor_4.gif" alt="4 robots interchanging through a 1.5 m corridor in Gazebo with Nav2" width="330"> | <img src="images/decentral_gz/crowd_4.gif" alt="4 robots crossing a pedestrian hall in Gazebo with Nav2" width="250"> |
+| 4 robots swap places | 4 robots interchange | 4 robots cross a hall of walkers |
+
+<sub>Live in Gazebo + Nav2 (`controller:=decentral decentral_ctrl:=vo`, 3x speed) · all goals reached, 0 robot collisions · [original corridor video (real speed)](images/decentral_gz/corridor_4.mp4)</sub>
+
+<p align="center">
+  <img src="images/decentral_gz/swap4_vo_vs_mppi_prior.gif" alt="4 robots swapping places in Gazebo: vo (left) vs mppi_prior (right)" width="560"/>
+  <br/><sub>Same 4-robot swap, two controllers: sampled velocity obstacle (<code>vo</code>, left) vs MPPI with a velocity-obstacle prior + yield rule (<code>mppi_prior</code>, right)</sub>
+</p>
 
 ### SLAM in RViz
 
@@ -322,11 +332,15 @@ Per-robot slam_toolbox maps merged into `/map_merged` (10x speed).
 
 ![RTAB-Map 3D lidar exploring simple_rooms in RViz](images/rtabmap_3d_lidar_simple_rooms.gif)
 
+*3x speed.*
+
 3D cloud viewing and map-completeness scoring (`cloud_score`): [concepts.md](concepts.md#appendix-moved-from-the-readme).
 
 #### slam_toolbox + MPC controller (maze)
 
 `controller:=mpc world_name:=maze explore:=true`
+
+![slam_toolbox mapping the maze with the MPC controller in RViz](images/slam_toolbox_mpc_maze.gif)
 
 #### RTAB-Map visual SLAM (RGB-D, cafe)
 
@@ -335,7 +349,7 @@ Per-robot slam_toolbox maps merged into `/map_merged` (10x speed).
 | Exploring the cafe (RViz) | 3D cloud (RViz) | 3D cloud (MeshLab) |
 |:---:|:---:|:---:|
 | <img src="images/rtabmap_visual_cafe.gif" alt="RTAB-Map RGB-D visual SLAM exploring the cafe in RViz" width="300"> | <img src="images/rtabmap/cafe_3d_cloud.png" width="260"> | <img src="images/rtabmap/cafe_3d_meshlab.png" width="260"> |
-| RTAB-Map RGB-D visual SLAM | 682k coloured points | `rtabmap-export --cloud` |
+| RTAB-Map RGB-D visual SLAM (3x speed) | 682k coloured points | `rtabmap-export --cloud` |
 
 #### ORB-SLAM3 (sidecar, cafe)
 
@@ -354,6 +368,14 @@ Needs GTK-enabled OpenCV for the viewer windows, see `docker/orb_slam3/params/ro
     <td colspan="2" align="center"><b>Current Frame, tracked features (cafe)</b><br><img src="images/orbslam3_cafe_current_frame.png" alt="ORB-SLAM3 tracked features, cafe" width="420"/></td>
   </tr>
 </table>
+
+#### Camera-only obstacle sensing (no lidar scan, cafe)
+
+`slam_algo:=vslam scan_source:=camera feature_viz:=true world_name:=cafe`
+
+<p align="center"><img src="images/camera_nav_features.gif" alt="ORB features and frame-to-frame tracks on the robot camera with a camera-scan mini-map" width="400"></p>
+
+*ORB features and tracks on the robot camera; green = tracked, red = rejected.*
 
 ### Benchmarks
 
@@ -405,8 +427,6 @@ Two independent launch args:
 | Husky look | `robot_model:=husky` (+ diff) | Same as diff | Mesh skin only |
 
 <p align="center"><img src="assets/skins/skins_compare.png" alt="Husky A200 and MiR100 chassis meshes" width="620"></p>
-
-*The two mesh skins: Husky A200 and MiR100.*
 
 ### Switch (single robot — map + navigate)
 
@@ -463,7 +483,7 @@ ros2 launch rosnav_bot multi_robot.launch.py robot_model:=husky
 | Indoor | `hospital` `house` `office` `warehouse` `maze` `corridor` `obstacles` |
 | Special | `empty` · `warehouse_depot` (`scripts/download_depot_model.sh` if needed) |
 | Terrain-friction benchmark | `multi_terrain_robot_diff` — 4 zones (concrete/asphalt/gravel/low-friction tile), see §36-37 in concepts.md |
-| Coverage sanity target | `coverage_100` — single bounded 11m x 9m room, no internal walls/furniture; see coverage-plateau finding below |
+| Coverage sanity target | `coverage_100` — single bounded 11m x 9m room, no internal walls/furniture |
 | No map yet | `outdoor` — use `explore:=true` |
 
 ```bash
@@ -500,17 +520,9 @@ ros2 run rosnav_bot nav_waypoints.py --ros-args -p use_sim_time:=true -p points:
 
 *The `rough_terrain` world in 3D.*
 
-<p align="center"><img src="images/rough_terrain_mesh_route.gif" alt="Robot driving over slopes along a route from a mesh planner" width="620"></p>
-
-*Following a mesh-planned route over slopes, steered by the simulator's true pose.*
-
 <p align="center"><img src="images/rough_terrain_mesh_route.png" alt="Planned and driven route on the 3D terrain, with robot height and tilt" width="760"></p>
 
 *Planned and driven route, with height and tilt.*
-
-<p align="center"><img src="images/multi_terrain_nav_viz.gif" alt="Global map with trail and plan beside the local costmap and terrain traversability on multi_terrain" width="760"></p>
-
-*Global map, trail and plan beside the local costmap and terrain traversability on `multi_terrain`.*
 
 Plan the same kind of route yourself (needs [mesh_navigation](https://github.com/naturerobots/mesh_navigation) built in its own workspace):
 
@@ -588,8 +600,9 @@ python3 src/rosnav_bot/scripts/mapf_compare.py                         # indepen
 ros2 launch rosnav_bot mapf_gazebo.launch.py                           # 16 robots, ECBS plan, Gazebo grid world
 ros2 launch rosnav_bot mapf_gazebo.launch.py algo:=cbs agents:=12 seed:=3
 ros2 launch rosnav_bot mapf_gazebo.launch.py nav:=true agents:=1       # Nav2 (A* NavFn + RPP) on the grid map, robot1 only
+ros2 launch rosnav_bot multi_robot.launch.py robot_count:=2 cbf:=true  # per-robot control-barrier-function filter (off by default, needs 2+ robots)
 ros2 run rosnav_bot cbf_safety_filter.py --ros-args -p self_ns:=robot1 -p neighbors:="['robot2']" \
-    -r cmd_vel_in:=/robot1/cmd_vel_nav -r cmd_vel_out:=/robot1/cmd_vel  # control-barrier-function filter (not in launch files yet)
+    -r cmd_vel_in:=/robot1/cmd_vel_nav -r cmd_vel_out:=/robot1/cmd_vel  # or run it by hand
 ```
 
 <p><sub>MAPF = offline conflict-free plan for all robots (CBS optimal, ECBS bounded, PP fast); CBF = runtime filter that keeps robots ≥ safe_dist apart — details in concepts.md</sub></p>
@@ -656,6 +669,12 @@ python3 src/rosnav_bot/scripts/yolo_train.py --data $HOME/yolo_data/cafe_auto/da
 ```
 
 Details (why `map_frame:=odom`, not the default `map`) → [concepts.md §35-A](concepts.md#35-ai-training-pipelines-yolo--gs-keepout--rl).
+
+#### Person following (experimental)
+
+![Robot following a walking person](images/person_following.gif)
+
+A simulated robot follows a walking person by sight: YOLO finds them, depth gives the range, Nav2 drives, RTAB-Map maps and localizes. One 80 s cafe run (camera + lidar SLAM, shown at 4x): the person was visible in 55% of frames; it follows well on the way out and struggles when they walk back past it at close range. Follower code is not in this repo yet.
 
 ---
 
@@ -741,7 +760,7 @@ Capture a Gazebo world with `gs_capture.py`, train and view a splat, turn it int
 
 ## Standalone tools
 
-Each works on any Nav2 stack: [nav2_doctor](https://github.com/darshmenon/nav2_doctor) (why isn't my robot moving?) · [nav_explore_eval](https://github.com/darshmenon/nav_explore_eval) (score an exploration run) · [nav2_fault_inject](https://github.com/darshmenon/nav2_fault_inject) (test recovery) · slam_doctor (is my SLAM healthy?) · nav_bench_kit (compare benchmark trials, guard shared-machine runs; local, not published yet). Copies and tests: `src/rosnav_bot/tools/`.
+Each works on any Nav2 stack: [nav2_doctor](https://github.com/darshmenon/nav2_doctor) (why isn't my robot moving?) · [nav_explore_eval](https://github.com/darshmenon/nav_explore_eval) (score an exploration run) · [nav2_fault_inject](https://github.com/darshmenon/nav2_fault_inject) (test recovery) · [slam_doctor](https://github.com/darshmenon/slam_doctor) (is my SLAM healthy?) · [nav_bench_kit](https://github.com/darshmenon/nav_bench_kit) (compare benchmark trials, guard shared-machine runs) · [run_hygiene](https://github.com/darshmenon/run_hygiene) (lock a benchmark's pass rule before the run). Copies and tests: `src/rosnav_bot/tools/`.
 
 To use the released versions on your own robot, source ROS 2 first, then (in a virtual environment made with `--system-site-packages`):
 
@@ -751,12 +770,6 @@ nav2_doctor --once 10      # watch 10 s, then name a likely cause
 ```
 
 Unit tests (no simulator, ~1 min, same as CI): `src/rosnav_bot/scripts/run_tests.sh`
-
-### Related tools
-
-- [nav2_doctor](https://github.com/darshmenon/nav2_doctor): your robot is not moving with Nav2 and you do not know where to look. Run it next to the robot or sim; it checks transforms, sensor data, whether the Nav2 programs are active and the velocity commands, and names a likely cause.
-- [slam_doctor](https://github.com/darshmenon/slam_doctor): your map looks wrong, stops growing, or the robot loses track of where it is. It watches the running system and warns on map wipes, lost tracking, position jumps and stalled sensor data.
-- [run_hygiene](https://github.com/darshmenon/run_hygiene): two small checks for experiment runs (simulation benchmarks, SLAM trials): lock the pass rule before the run, then verify afterwards that it was not changed. No ROS needed.
 
 ---
 
@@ -789,23 +802,6 @@ Made by [@darshmenon](https://github.com/darshmenon) · [Blog](https://medium.co
 
 ## Works well with
 
-| Repo | How |
-|---|---|
-| [nav2_doctor](https://github.com/darshmenon/nav2_doctor) | why it is not moving |
-| [slam_doctor](https://github.com/darshmenon/slam_doctor) | map and tracking health |
-| [slam_score](https://github.com/darshmenon/slam_score) | score its maps |
-| [nav2_fault_inject](https://github.com/darshmenon/nav2_fault_inject) | test recovery |
-| [nav_explore_eval](https://github.com/darshmenon/nav_explore_eval) | score exploration |
-| [ros2-bt-editor](https://github.com/darshmenon/ros2-bt-editor) | draw its behavior trees |
-| [percept_doctor](https://github.com/darshmenon/percept_doctor) | sensor health |
-| [gaussian-splat-world-recon](https://github.com/darshmenon/gaussian-splat-world-recon) | capture worlds |
-| [nav_robot](https://github.com/darshmenon/nav_robot) | uses or checks this repo |
-| [vslam_preflight](https://github.com/darshmenon/vslam_preflight) | uses or checks this repo |
-| [nav_bench_kit](https://github.com/darshmenon/nav_bench_kit) | uses or checks this repo |
-| [pickplace-rl-mobile-manipulator](https://github.com/darshmenon/pickplace-rl-mobile-manipulator) | uses or checks this repo |
-| [multi-robot-fleet-ros2](https://github.com/darshmenon/multi-robot-fleet-ros2) | uses or checks this repo |
-| [isaac-navigation](https://github.com/darshmenon/isaac-navigation) | uses or checks this repo |
-| [quadruped-robotics-stack](https://github.com/darshmenon/quadruped-robotics-stack) | uses or checks this repo |
-| [perch](https://github.com/darshmenon/perch) | uses or checks this repo |
+[slam_score](https://github.com/darshmenon/slam_score) · [ros2-bt-editor](https://github.com/darshmenon/ros2-bt-editor) · [percept_doctor](https://github.com/darshmenon/percept_doctor) · [gaussian-splat-world-recon](https://github.com/darshmenon/gaussian-splat-world-recon) · [nav_robot](https://github.com/darshmenon/nav_robot) · [vslam_preflight](https://github.com/darshmenon/vslam_preflight) · [pickplace-rl-mobile-manipulator](https://github.com/darshmenon/pickplace-rl-mobile-manipulator) · [multi-robot-fleet-ros2](https://github.com/darshmenon/multi-robot-fleet-ros2) · [isaac-navigation](https://github.com/darshmenon/isaac-navigation) · [quadruped-robotics-stack](https://github.com/darshmenon/quadruped-robotics-stack) · [perch](https://github.com/darshmenon/perch)
 
 More robotics tools and stacks: [github.com/darshmenon](https://github.com/darshmenon?tab=repositories). If this helps you, a star on the repos you use is appreciated.
