@@ -58,6 +58,9 @@ class ScanQualityGate(Node):
         self.declare_parameter('min_valid_ratio', 0.05)
         self.declare_parameter('min_valid_beams', 8)
         self.declare_parameter('max_nan_ratio', 0.50)
+        # +inf = 'nothing within range' (free space), not a bad beam. A 90 deg depth-camera scan facing an open room
+        # is legitimately ~100% inf; only NaN (no depth return: glass, black, too close) means the beam is unknown.
+        self.declare_parameter('inf_is_free', False)
         self.declare_parameter('allow_beam_count_jump', 0.25)
         self.declare_parameter('require_frame_id', True)
         self.declare_parameter('stats_period_sec', 5.0)
@@ -78,6 +81,7 @@ class ScanQualityGate(Node):
         self._min_valid_ratio = float(self.get_parameter('min_valid_ratio').value)
         self._min_valid_beams = int(self.get_parameter('min_valid_beams').value)
         self._max_nan_ratio = float(self.get_parameter('max_nan_ratio').value)
+        self._inf_is_free = bool(self.get_parameter('inf_is_free').value)
         self._beam_jump = float(self.get_parameter('allow_beam_count_jump').value)
         self._require_frame = bool(self.get_parameter('require_frame_id').value)
         self._diagnose_tf = bool(self.get_parameter('diagnose_tf').value)
@@ -180,6 +184,9 @@ class ScanQualityGate(Node):
         valid_n = 0
         for r in msg.ranges:
             if not _finite(r):
+                if self._inf_is_free and r == math.inf:
+                    valid_n += 1       # free space beyond range is a valid return
+                    continue
                 nan_n += 1
                 continue
             if msg.range_min <= r <= msg.range_max:
@@ -234,7 +241,10 @@ class ScanQualityGate(Node):
         valid_n = 0
         for r in msg.ranges:
             if not _finite(r):
-                nan_n += 1
+                if self._inf_is_free and r == math.inf:
+                    valid_n += 1
+                else:
+                    nan_n += 1
             elif msg.range_min <= r <= msg.range_max:
                 valid_n += 1
         self._last_valid_ratio = valid_n / n
