@@ -377,6 +377,10 @@ Needs GTK-enabled OpenCV for the viewer windows, see `docker/orb_slam3/params/ro
 
 *ORB features and tracks on the robot camera; green = tracked, red = rejected.*
 
+<p align="center"><img src="images/camera_vs_lidar_map.png" alt="Cafe maps built with the lidar scan and with the depth-camera scan, both with no map jumps" width="760"></p>
+
+*Maps from the lidar scan and from the depth camera alone (one 330 s run each, scored on the real cafe map).*
+
 ### Benchmarks
 
 **Controller / filter / SLAM mode:** `benchmark.py mode:=nav|accuracy|slam` + `mode:=report` compares them and writes an HTML dashboard (controllers via `nav`, EKF/UKF via `accuracy`, `slam_toolbox_mode` via `slam`). Walkthrough in concepts.md §3/§6b/§7.
