@@ -92,6 +92,33 @@ def score(live: Grid, truth: Grid, dx=0.0, dy=0.0, tol_m=0.10, yaw=0.0):
     return _score_r(resample(live, truth, dx, dy, yaw), truth, dx, dy, tol_m, yaw)
 
 
+def wall_offset(r, truth: Grid, max_m=0.5):
+    """How far the live walls sit from the true walls, in metres (numpy only).
+
+    For each live occupied cell: distance to the nearest true wall (capped at max_m). Sign: + when the live
+    cell lies in space the truth calls free (wall drawn into the room: depth reads short, thick walls),
+    - when it lies in unknown/behind the wall (depth reads long). Returns mean signed offset, mean absolute
+    deviation and the share of live walls farther than max_m ('stray'), or None without live walls.
+    A camera with a depth bias shows up as a non-zero signed mean that IoU/F1 hide.
+    """
+    t_occ, l_occ = truth.data == 100, r == 100
+    if not l_occ.any() or not t_occ.any():
+        return None
+    k_max = max(1, int(round(max_m / truth.resolution)))
+    dist = np.full(t_occ.shape, k_max + 1, dtype=np.float32)
+    dist[t_occ] = 0
+    for k in range(1, k_max + 1):
+        ring = _dilate(t_occ, k) & (dist > k)
+        dist[ring] = k
+    d = dist[l_occ] * truth.resolution
+    stray = d > max_m
+    sign = np.where(truth.data[l_occ] == 0, 1.0, -1.0)
+    near = ~stray
+    return {'wall_offset_mean_m': float((sign[near] * d[near]).mean()) if near.any() else 0.0,
+            'wall_mad_m': float(d[near].mean()) if near.any() else float(max_m),
+            'wall_stray_pct': float(stray.mean() * 100)}
+
+
 def _score_r(r, truth: Grid, dx=0.0, dy=0.0, tol_m=0.10, yaw=0.0):
     tol_cells = max(0, int(round(tol_m / truth.resolution)))
     t_free, t_occ = truth.data == 0, truth.data == 100
@@ -101,7 +128,8 @@ def _score_r(r, truth: Grid, dx=0.0, dy=0.0, tol_m=0.10, yaw=0.0):
     prec = (l_occ & _dilate(t_occ, tol_cells)).sum() / max(l_occ.sum(), 1) * 100
     f1 = 2 * prec * wall_cov / max(prec + wall_cov, 1e-9)
     leak = (l_free & t_occ & ~_dilate(l_occ, tol_cells)).sum() / max(t_occ.sum(), 1) * 100
-    return {'coverage_pct': float(coverage), 'wall_recall_pct': float(wall_cov),
+    off = wall_offset(r, truth) or {}
+    return {**off, 'coverage_pct': float(coverage), 'wall_recall_pct': float(wall_cov),
             'wall_precision_pct': float(prec), 'wall_f1_pct': float(f1),
             'false_free_pct': float(leak), 'dx_m': float(dx), 'dy_m': float(dy),
             'yaw_deg': float(np.rad2deg(yaw)),

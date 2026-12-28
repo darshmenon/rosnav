@@ -121,3 +121,20 @@ def test_nav2_saver_grey_205_is_unknown_not_free(tmp_path):
                                      'negate: 0\noccupied_thresh: 0.65\nfree_thresh: 0.25\n')
     g = load_yaml_map(str(tmp_path / 'm.yaml'))
     assert (g.data == -1).sum() == 2 and (g.data == 0).sum() == 1 and (g.data == 100).sum() == 1
+
+
+def test_wall_offset_sign_and_size():
+    import numpy as np
+    from nav_explore_eval.mapio import Grid
+    from nav_explore_eval.metrics import wall_offset
+    t = np.full((40, 40), -1, np.int8)
+    t[:, 10:] = 0          # free room to the right of the wall
+    t[:, 10] = 100         # true wall at column 10
+    truth = Grid(t, 0.05, 0.0, 0.0)
+    into_room = np.full((40, 40), -1, np.int8); into_room[:, 13] = 100     # 3 cells = 0.15 m into free space
+    behind = np.full((40, 40), -1, np.int8); behind[:, 7] = 100            # 3 cells behind the wall
+    a, b = wall_offset(into_room, truth), wall_offset(behind, truth)
+    assert abs(a['wall_offset_mean_m'] - 0.15) < 1e-6 and abs(b['wall_offset_mean_m'] + 0.15) < 1e-6
+    assert abs(a['wall_mad_m'] - 0.15) < 1e-6 and a['wall_stray_pct'] == 0.0
+    exact = np.full((40, 40), -1, np.int8); exact[:, 10] = 100
+    assert wall_offset(exact, truth)['wall_offset_mean_m'] == 0.0
