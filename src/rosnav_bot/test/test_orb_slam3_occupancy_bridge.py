@@ -126,3 +126,10 @@ def test_ground_plane_flat_floor_gives_floor_mask():
     assert plane is not None
     floor, band = bridge.split_by_height(pts, 0.05, 0.55, plane)
     assert floor.all() and not band.any()
+
+
+def test_aliases_are_shared_common_objects():
+    import slam_bridge_common as common
+    for name in ('hold_decision', 'LogOddsGrid', 'fit_ground_plane', 'split_by_height'):
+        assert getattr(bridge, name) is getattr(common, name)
+    assert bridge._quat_to_matrix is common.quat_to_matrix

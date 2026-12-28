@@ -697,6 +697,44 @@ def _initial_pose_pub(robot_ns: str, x: str, y: str, yaw: str) -> ExecuteProcess
 # ──────────────────────────────────────────────────────────────────────────────
 # Main launch builder
 # ──────────────────────────────────────────────────────────────────────────────
+MAPF_CHOICES = ('priority', 'cbs')  # no mutex backend exists (door_zones:= is a per-zone lock, separate)
+
+
+def _load_cbs_planner():
+    """Import scripts/cbs_planner.py (pure loader lives there); installed or source tree."""
+    import importlib.util
+    here = os.path.dirname(os.path.abspath(__file__))
+    cands = [os.path.join(here, '..', 'scripts', 'cbs_planner.py')]
+    try:
+        cands.append(os.path.join(get_package_share_directory('rosnav_bot'), '..', '..', 'lib',
+                                  'rosnav_bot', 'cbs_planner.py'))
+    except Exception:
+        pass
+    for c in cands:
+        if os.path.isfile(c):
+            spec = importlib.util.spec_from_file_location('cbs_planner_loader', c)
+            m = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(m)
+            return m
+    raise FileNotFoundError('cbs_planner.py not found (needed for mapf_goals_file)')
+
+
+def _parse_mapf(value: str) -> str:
+    v = (value or 'priority').strip().lower()
+    if v not in MAPF_CHOICES:
+        raise ValueError(f'mapf must be one of: {", ".join(MAPF_CHOICES)} (got {value!r})')
+    return v
+
+
+def _cbs_planner_node(goals_json: str, robot_ns_list: list) -> Node:
+    """cbs_planner.py with robots_json = goals (list of {ns, goal_x, goal_y}); goals for
+    namespaces not in the fleet are dropped by the caller."""
+    return Node(
+        package='rosnav_bot', executable='cbs_planner.py', name='cbs_planner', output='screen',
+        parameters=[{'use_sim_time': True, 'robots_json': goals_json,
+                     'map_topic': '/map'}])
+
+
 def _build_all(context, pkg_share: str):
     map_arg      = LaunchConfiguration('map').perform(context).strip()
     world_arg    = LaunchConfiguration('world').perform(context).strip()
@@ -715,6 +753,17 @@ def _build_all(context, pkg_share: str):
     if explore_loc not in ('static', 'amcl'):
         raise ValueError('explore_localization must be one of: static, amcl')
     fleet_mgmt   = _truthy(LaunchConfiguration('fleet_mgmt').perform(context))
+    mapf         = _parse_mapf(LaunchConfiguration('mapf').perform(context))
+    mapf_goals_json = LaunchConfiguration('mapf_goals_json').perform(context).strip() or '[]'
+    mapf_goals_file = LaunchConfiguration('mapf_goals_file').perform(context).strip()
+    mapf_file_warn = None
+    if mapf == 'cbs' and mapf_goals_file:
+        _cbs_mod = _load_cbs_planner()
+        mapf_file_goals = _cbs_mod.load_goals(os.path.expanduser(mapf_goals_file))  # raises with a clear message
+        if mapf_goals_json != '[]':
+            mapf_file_warn = ('[multi_robot] both mapf_goals_file and mapf_goals_json given - '
+                              'mapf_goals_file wins')
+        mapf_goals_json = json.dumps(mapf_file_goals)
     merge_scans  = _truthy(LaunchConfiguration('merge_scans').perform(context))
     follow       = _truthy(LaunchConfiguration('follow').perform(context))
     follow_spacing = float(LaunchConfiguration('follow_spacing').perform(context))
@@ -1481,12 +1530,13 @@ def _build_all(context, pkg_share: str):
                     name='fleet_health_monitor',
                     output='screen',
                     parameters=[{'use_sim_time': True}]),
-                Node(
+            ] + ([Node(
                     package='rosnav_bot',
                     executable='priority_collision_avoidance.py',
                     name='priority_collision_avoidance',
                     output='screen',
-                    parameters=[{'use_sim_time': True, 'robot_namespaces': robot_ns_list}]),
+                    parameters=[{'use_sim_time': True, 'robot_namespaces': robot_ns_list}])]
+                 if mapf == 'priority' else []) + [
                 Node(
                     package='rosnav_bot',
                     executable='deadlock_recovery.py',
@@ -1496,6 +1546,22 @@ def _build_all(context, pkg_share: str):
             ]))
         actions.append(LogInfo(
             msg=f'[multi_robot] fleet_mgmt stack will start at t=15s for {robot_ns_list}'))
+
+    actions.append(LogInfo(
+        msg=f'[multi_robot] mapf = {mapf} ('
+            + ('priority_collision_avoidance runs with fleet_mgmt:=true (default behaviour)'
+               if mapf == 'priority' else
+               'cbs_planner computes a joint conflict-free plan up front; priority_collision_avoidance NOT started')
+            + ')'))
+    if mapf == 'cbs':
+        if mapf_file_warn:
+            actions.append(LogInfo(msg=mapf_file_warn))
+        if mapf_goals_json == '[]':
+            actions.append(LogInfo(msg='[multi_robot] mapf:=cbs but mapf_goals_json is empty - cbs_planner will '
+                                       'idle (set mapf_goals_json or publish std_msgs/Empty to /cbs_planner/plan)'))
+        actions.append(TimerAction(period=25.0, actions=[_cbs_planner_node(mapf_goals_json, robot_ns_list)]))
+        actions.append(LogInfo(msg=f'[multi_robot] cbs_planner will start at t=25s for {robot_ns_list}; '
+                                   'it logs makespan and sum_of_costs when solved'))
 
     # ── GS keepout costmap filter (optional, fleet-wide) ───────────────────────
     # One shared filter_mask_server + costmap_filter_info_server for the whole
@@ -1655,6 +1721,18 @@ def generate_launch_description():
             description='true = attach the optional ros2_pulse probe (LD_PRELOAD, apt '
                         'ros-humble-ros2-pulse) to every process; fleet_health then reads odom/scan '
                         'rates from its logs instead of subscribing. Not installed = warning only.'),
+        DeclareLaunchArgument(
+            'mapf', default_value='priority',
+            description='Multi-robot collision strategy: "priority" (default; reactive priority_collision_avoidance, '
+                        'started with fleet_mgmt:=true) or "cbs" (cbs_planner joint conflict-free plan, needs '
+                        'mapf_goals_json). No mutex backend exists.'),
+        DeclareLaunchArgument(
+            'mapf_goals_file', default_value='',
+            description='mapf:=cbs goals from a YAML/JSON file ({robot: {start: [x, y], goal: [x, y]}} or the '
+                        'mapf_goals_json list). Wins over mapf_goals_json if both are set.'),
+        DeclareLaunchArgument(
+            'mapf_goals_json', default_value='[]',
+            description='mapf:=cbs goals as JSON [{"ns":"robot1","goal_x":2.0,"goal_y":1.0}, ...]'),
         DeclareLaunchArgument(
             'fleet_mgmt', default_value='false',
             description='true = start priority collision avoidance + deadlock recovery nodes'),

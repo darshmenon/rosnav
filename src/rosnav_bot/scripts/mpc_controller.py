@@ -65,7 +65,7 @@ class MPCController(Node):
         self.declare_parameter('track_timeout', 1.0)
         self.declare_parameter('yaw_tol', 0.12)       # rad, final heading alignment
         self.declare_parameter('align_w_max', 0.8)
-        self.declare_parameter('solver', 'mpc')         # 'mpc' (NLP, obstacle-aware) | 'lqr' (fast tracker, no obstacles)
+        self.declare_parameter('solver', 'mpc')         # 'mpc' (NLP, obstacle-aware) | 'lqr' (fast tracker, no obstacles) | 'ttc' (sampling, time-to-collision critic)
         cfg = MPCConfig()
         for f in dataclasses.fields(cfg):
             self.declare_parameter(f.name, getattr(cfg, f.name))
@@ -78,6 +78,9 @@ class MPCController(Node):
             self._mpc = UnicycleLQR(LQRConfig(
                 dt=1.0 / float(self.get_parameter('rate_hz').value), v_max=cfg.v_max, v_min=cfg.v_min,
                 w_max=cfg.w_max, a_max=cfg.a_max, alpha_max=cfg.alpha_max, v_ref=cfg.v_ref))
+        elif self._solver_name == 'ttc':
+            from ttc_sampler import TTCSampler     # time-to-collision sampling controller, docs/CP_CRITIC_STUDY.md
+            self._mpc = TTCSampler(v_max=cfg.v_ref, w_max=cfg.w_max)
         else:
             self._mpc = UnicycleMPC(cfg)
 

@@ -1,0 +1,12 @@
+# PROVISIONAL, NOT APPLIED ANYWHERE. Not loaded by any launch file.
+# Source: Go2 Gazebo command ladder, 3 trials per cell (too thin to call safe).
+#   cmd 0.1 -> actual 0.02-0.04 m/s, 0/3 reached (stalls)
+#   cmd 0.2 -> actual 0.33-0.42 m/s, 3/3 reached, 0 falls
+#   cmd 0.3 / 0.4 / 0.5 -> 1 fall of 3 each; separate 10-trial run at 0.4 fell 8/10
+# Command is NOT actual speed. 0.2 is the lowest clean command above the stall.
+# Regenerate: python3 scripts/walker_speed_cap.py <ladder.csv> --snippet out.yaml
+controller_server:
+  ros__parameters:
+    FollowPath:
+      max_vel_x: 0.2   # command value (actual about 0.39 m/s), provisional
+      vx_max: 0.2      # MPPI name, provisional

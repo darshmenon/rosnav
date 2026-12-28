@@ -168,3 +168,59 @@ def test_occupancy_cloud_grid_to_points():
     assert (occ[:, 2] > free[:, 2]).all()
     e_occ, e_free = oc.grid_to_points([-1] * 4, 2, 2, 0.1, 0, 0)
     assert len(e_occ) == 0 and len(e_free) == 0
+
+
+def test_camera_scan_mode_widens_local_window_and_caps_raytrace(tmp_path):
+    import yaml
+    _c = _common()
+    src = {'local_costmap': {'local_costmap': {'ros__parameters': {
+        'rolling_window': True, 'width': 5, 'height': 5,
+        'obstacle_layer': {'scan': {'raytrace_max_range': 9.0, 'obstacle_max_range': 9.0}}}}}}
+    p = tmp_path / 'n.yaml'
+    p.write_text(yaml.safe_dump(src))
+    out = _c.apply_camera_scan_mode(str(p), range_max=6.0)
+    d = yaml.safe_load(open(out))['local_costmap']['local_costmap']['ros__parameters']
+    assert d['width'] == 8 and d['height'] == 8
+    assert d['obstacle_layer']['scan']['raytrace_max_range'] == 3.0
+    assert d['obstacle_layer']['scan']['obstacle_max_range'] == 6.0
+    q = tmp_path / 'e.yaml'
+    q.write_text('a: 1\n')
+    assert _c.apply_camera_scan_mode(str(q)) == str(q)
+
+
+def test_vslam_variant_s_is_registered_and_builds_a_valid_node():
+    import os
+    c = _common()
+    node = c.rtabmap_vslam_node(variant='S')           # must not raise
+    assert node is not None
+    block = open(os.path.join(os.path.dirname(__file__), '..', 'launch', '_common.py')).read()
+    block = block[block.index("if variant == 'S':"):]
+    block = block[:block.index("if variant == 'C':")]
+    assert "'Grid/Sensor': '0'" in block and "'subscribe_scan': True" in block
+    assert 'Reg/Strategy' not in block                  # keeps H's visual registration, no ICP
+    assert "'RGBD/MaxLoopClosureDistance': '1.0'" in block and "'Optimizer/Robust': 'true'" in block
+
+
+def test_resolve_vslam_variant_auto_picks_s_only_for_camera_scan():
+    c = _common()
+    assert c.resolve_vslam_variant('auto', 'camera') == 'S'
+    assert c.resolve_vslam_variant('auto', 'lidar') == 'H'
+    assert c.resolve_vslam_variant('', 'camera') == 'S'
+    assert c.resolve_vslam_variant('H', 'camera') == 'H'      # explicit choice wins
+    assert c.resolve_vslam_variant('B', 'lidar') == 'B'
+
+
+def test_gz_bridge_yaml_variants_all_bridge_imu():
+    import os
+    c = _common()
+    cfg = os.path.join(os.path.dirname(__file__), '..', 'config')
+    seen = set()
+    for lidar in ('2d', '3d'):
+        for rgbd in (False, True):
+            for imu in (True, False):
+                name = c.gz_bridge_yaml(lidar, rgbd, enable_imu=imu)
+                seen.add(name)
+                assert c.bridge_has_topic(name, '/imu', cfg), name
+    assert len(seen) == 4
+    assert not c.bridge_has_topic('gz_bridge.yaml', '/nope', cfg)
+    assert not c.bridge_has_topic('missing.yaml', '/imu', cfg)

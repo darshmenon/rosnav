@@ -68,29 +68,41 @@ Usage
 import heapq
 import itertools
 import json
+import logging
 import math
+import os
 import time
 
 import numpy as np
-import rclpy
-import tf2_ros
-from rclpy.action import ActionClient
-from rclpy.duration import Duration
-from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
-from action_msgs.msg import GoalStatus
-from geometry_msgs.msg import PoseStamped
-from nav_msgs.msg import OccupancyGrid
-from nav2_msgs.action import NavigateThroughPoses
-from rcl_interfaces.msg import ParameterDescriptor
-from std_msgs.msg import Empty
 
-_MAP_QOS = QoSProfile(
-    history=HistoryPolicy.KEEP_LAST,
-    depth=1,
-    reliability=ReliabilityPolicy.RELIABLE,
-    durability=DurabilityPolicy.TRANSIENT_LOCAL,
-)
+# ROS imports are optional so the planning core below is importable (and unit
+# testable) without a ROS install.
+try:
+    import rclpy
+    import tf2_ros
+    from rclpy.action import ActionClient
+    from rclpy.duration import Duration
+    from rclpy.node import Node
+    from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
+    from action_msgs.msg import GoalStatus
+    from geometry_msgs.msg import PoseStamped
+    from nav_msgs.msg import OccupancyGrid
+    from nav2_msgs.action import NavigateThroughPoses
+    from rcl_interfaces.msg import ParameterDescriptor
+    from std_msgs.msg import Empty
+    HAS_ROS = True
+except ImportError:  # pragma: no cover - exercised only without ROS
+    HAS_ROS = False
+    Node = object
+    OccupancyGrid = PoseStamped = None
+
+if HAS_ROS:
+    _MAP_QOS = QoSProfile(
+        history=HistoryPolicy.KEEP_LAST,
+        depth=1,
+        reliability=ReliabilityPolicy.RELIABLE,
+        durability=DurabilityPolicy.TRANSIENT_LOCAL,
+    )
 
 try:
     from scipy.ndimage import binary_erosion as _scipy_erosion
@@ -306,6 +318,101 @@ def _cbs_solve(free, rows: int, cols: int, agents: dict,
     return None, nodes
 
 
+# ── Pure planning API (no ROS) ───────────────────────────────────────────────
+
+_log = logging.getLogger('cbs_planner')
+
+
+def load_goals(path: str) -> list:
+    """Load mapf goals from a YAML/JSON file -> robots_json list [{ns, goal_x, goal_y[, start_x, start_y]}].
+
+    Accepts {name: {start: [x, y], goal: [x, y]}} (start optional) or the robots_json
+    list [{ns, goal_x, goal_y}]. Raises ValueError/FileNotFoundError with a clear message."""
+    import yaml  # local: keeps the module importable without PyYAML until needed
+    if not path or not os.path.isfile(path):
+        raise FileNotFoundError(f'mapf goals file not found: {path!r}')
+    try:
+        with open(path) as f:
+            data = yaml.safe_load(f)  # JSON is a YAML subset
+    except yaml.YAMLError as e:
+        raise ValueError(f'mapf goals file {path!r} is not valid YAML/JSON: {e}') from e
+
+    def _xy(v, what, name):
+        if (not isinstance(v, (list, tuple)) or len(v) != 2
+                or not all(isinstance(n, (int, float)) and not isinstance(n, bool) for n in v)):
+            raise ValueError(f'mapf goals file {path!r}: {name}.{what} must be [x, y] numbers (got {v!r})')
+        return float(v[0]), float(v[1])
+
+    out = []
+    if isinstance(data, list):
+        for i, e in enumerate(data):
+            if not isinstance(e, dict) or not all(k in e for k in ('ns', 'goal_x', 'goal_y')):
+                raise ValueError(f'mapf goals file {path!r}: entry {i} needs ns, goal_x, goal_y')
+            out.append(dict(e))
+    elif isinstance(data, dict) and data:
+        for name, e in data.items():
+            if not isinstance(e, dict) or 'goal' not in e:
+                raise ValueError(f'mapf goals file {path!r}: robot {name!r} needs a goal: [x, y]')
+            gx, gy = _xy(e['goal'], 'goal', name)
+            item = {'ns': str(name), 'goal_x': gx, 'goal_y': gy}
+            if 'start' in e:
+                item['start_x'], item['start_y'] = _xy(e['start'], 'start', name)
+            out.append(item)
+    else:
+        raise ValueError(f'mapf goals file {path!r}: expected a non-empty mapping or list')
+    return out
+
+
+def path_metrics(paths: dict) -> dict:
+    """Makespan (longest path, in steps) and sum-of-costs (total steps)."""
+    if not paths:
+        return {'makespan': 0, 'sum_of_costs': 0}
+    return {'makespan': max(len(p) - 1 for p in paths.values()),
+            'sum_of_costs': sum(len(p) - 1 for p in paths.values())}
+
+
+def _plan_paths(free, agents: dict, max_horizon: int = 200, max_nodes: int = 300,
+               logger=None) -> dict:
+    """Grid + {name: {'start': (r,c), 'goal': (r,c)}} -> conflict-free paths.
+
+    Returns {'ok', 'paths', 'nodes', 'reason', 'makespan', 'sum_of_costs', 'elapsed_s'}.
+    On failure ok=False, paths=None and `reason` says why (bad cell, no path,
+    node budget). Deterministic: same input gives the same output."""
+    free = np.asarray(free, dtype=bool)
+    rows, cols = free.shape
+    fail = {'ok': False, 'paths': None, 'nodes': 0, 'makespan': 0, 'sum_of_costs': 0}
+    if not agents:
+        return dict(fail, reason='no agents')
+    for name, a in agents.items():
+        for key in ('start', 'goal'):
+            r, c = a[key]
+            if not (0 <= r < rows and 0 <= c < cols) or not free[r][c]:
+                return dict(fail, reason=f'{name}: {key} cell {tuple(a[key])} out of bounds or blocked')
+    goals = {}
+    for name, a in agents.items():
+        if tuple(a['goal']) in goals:
+            return dict(fail, reason=f'{name} and {goals[tuple(a["goal"])]} share goal {tuple(a["goal"])}')
+        goals[tuple(a['goal'])] = name
+    agents = {n: {'start': tuple(a['start']), 'goal': tuple(a['goal'])} for n, a in agents.items()}
+    paths, nodes = _cbs_solve(free, rows, cols, agents, max_horizon, max_nodes, logger=logger)
+    if paths is None:
+        return dict(fail, nodes=nodes,
+                    reason='no path for some agent' if nodes == 0 else f'node budget {max_nodes} exhausted or horizon too short')
+    return dict(ok=True, paths=paths, nodes=nodes, reason='', **path_metrics(paths))
+
+
+def plan_paths(free, agents: dict, max_horizon: int = 200, max_nodes: int = 300,
+               logger=None) -> dict:
+    """See _plan_paths; adds elapsed_s and logs the result."""
+    t0 = time.perf_counter()
+    r = _plan_paths(free, agents, max_horizon, max_nodes, logger=logger)
+    r['elapsed_s'] = time.perf_counter() - t0
+    _log.info('plan_paths ok=%s agents=%d nodes=%d makespan=%d elapsed_s=%.4f%s',
+              r['ok'], len(agents or {}), r['nodes'], r['makespan'], r['elapsed_s'],
+              '' if r['ok'] else f" reason={r['reason']}")
+    return r
+
+
 # ── ROS node ──────────────────────────────────────────────────────────────────
 
 def _make_pose(x: float, y: float, yaw: float, stamp, frame: str) -> PoseStamped:
@@ -451,7 +558,9 @@ class CBSPlanner(Node):
                 f'after {nodes} node(s), {dt:.2f}s — no goals sent')
             return
 
-        log(f'[cbs] solved for {len(agents)} robot(s) in {nodes} node(s), {dt:.2f}s')
+        m = path_metrics(paths)
+        log(f'[cbs] solved for {len(agents)} robot(s) in {nodes} node(s), {dt:.2f}s  '
+            f'makespan={m["makespan"]} steps  sum_of_costs={m["sum_of_costs"]} steps')
         for ns, cellpath in paths.items():
             self._dispatch(ns, cellpath, ox, oy, cs)
 

@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <!-- Opt-in contact sensor on the chassis body (not the wheels), only included when
+       ROSNAV_CONTACTS=1 (slam_nav.launch.py enable_contacts:=true sets it). Publishes
+       gz.msgs.Contacts on the Gazebo topic "contacts"; config/gz_bridge_contacts.yaml
+       bridges it to /contacts. The world needs the contact system plugin (cafe.world has
+       it). benchmark.py reads it with contacts_topic:=/contacts, see
+       docs/NAV_COLLISION_DESIGN.md.
+
+       The chassis is fixed to base_link, so the URDF->SDF converter lumps it into base_link
+       and renames its collision to base_link_fixed_joint_lump__chassis_collision_1. The name
+       below depends on that; test/test_contact_sensor.py checks it still matches. -->
+  <gazebo reference="chassis">
+    <sensor name="chassis_contact" type="contact">
+      <always_on>true</always_on>
+      <update_rate>50</update_rate>
+      <topic>contacts</topic>
+      <contact>
+        <collision>base_link_fixed_joint_lump__chassis_collision_1</collision>
+      </contact>
+    </sensor>
+  </gazebo>
+</robot>

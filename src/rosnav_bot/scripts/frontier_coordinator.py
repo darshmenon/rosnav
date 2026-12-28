@@ -130,6 +130,7 @@ class FrontierCoordinator(Node):
         self.declare_parameter('robot_namespaces', 'robot1,robot2')
         self.declare_parameter('frontier_detector', 'wfd')
         self.declare_parameter('frontier_scorer', 'utility')
+        self.declare_parameter('trackability_weight', 0.0)   # >0: penalise frontiers in places the camera lost tracking
         # greedy: each idle robot takes its best frontier in turn (order-biased).
         # hungarian: optimal joint robot<->frontier assignment over total score.
         self.declare_parameter('allocation', 'greedy')
@@ -267,6 +268,8 @@ class FrontierCoordinator(Node):
         self._tf_listener = tf2_ros.TransformListener(self._tf, self)
 
         self._map: OccupancyGrid | None = None
+        self._track: OccupancyGrid | None = None
+        self._track_w = float(self.get_parameter('trackability_weight').value)
         self._costmaps: dict[str, OccupancyGrid | None] = {r: None for r in self._robots}
         self._map_saved = False
         self._ever_assigned_goal = False
@@ -315,6 +318,8 @@ class FrontierCoordinator(Node):
                 Bool, f'/{r}/door_hold',
                 lambda msg, robot=r: self._door_hold.__setitem__(robot, bool(msg.data)), 10)
         self.create_subscription(OccupancyGrid, map_topic, self._map_cb, _MAP_QOS)
+        if self._track_w > 0:
+            self.create_subscription(OccupancyGrid, 'trackability', lambda m: setattr(self, '_track', m), _MAP_QOS)
         if self._validate_costmap and self._costmap_suffix:
             for r in self._robots:
                 topic = f'/{r}/{self._costmap_suffix}'
@@ -732,7 +737,18 @@ class FrontierCoordinator(Node):
                 fx, fy = frontier['point']
                 if math.hypot(fx - current[0], fy - current[1]) <= self._hyst_r:
                     score += self._hyst_gain
-        return score - suspicious_penalty - self._separation_penalty(frontier, ns)
+        return score - suspicious_penalty - self._separation_penalty(frontier, ns) - self._track_penalty(frontier)
+
+    def _track_penalty(self, frontier) -> float:
+        """trackability_weight x mean tracking risk near the frontier (0 when off or no /trackability yet)."""
+        if getattr(self, '_track_w', 0.0) <= 0 or getattr(self, '_track', None) is None:
+            return 0.0
+        t = self._track
+        from trackability_core import occupancy_risk
+        grid = np.array(t.data, dtype=np.int16).reshape(t.info.height, t.info.width)
+        fx, fy = frontier['point']
+        return self._track_w * occupancy_risk(grid, t.info.resolution, t.info.origin.position.x,
+                                              t.info.origin.position.y, fx, fy)
 
     def _tf_is_stale(self, tf) -> bool:
         max_age = getattr(self, '_max_tf_age', 0.0)

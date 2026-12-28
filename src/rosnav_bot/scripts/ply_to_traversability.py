@@ -28,8 +28,8 @@ def read_ply(path):
                 pass
             if l.startswith(b'end_header'):
                 break
-        props = props[:next((i for i, p in enumerate(props) if p == 'view_px'), len(props))]
-        return np.fromfile(f, dtype='<f4', count=n * len(props)).reshape(n, len(props))[:, :3]
+        cols = [props.index(k) for k in ('x', 'y', 'z')] if all(k in props for k in 'xyz') else [0, 1, 2]
+        return np.fromfile(f, dtype='<f4', count=n * len(props)).reshape(n, len(props))[:, cols]
 
 
 def main():

@@ -44,144 +44,16 @@ from collections import deque
 from geometry_msgs.msg import TransformStamped
 from tf2_msgs.msg import TFMessage
 
-def hold_decision(now_s, last_rx_s, stale_after_s, max_hold_s):
-    """Keepalive policy for map->odom. 'fresh' = the tracker is publishing,
-    'hold' = re-publish the last correction, 'expired' = lost too long, stop (go stale on purpose)."""
-    if last_rx_s is None:
-        return 'fresh'
-    gap = now_s - last_rx_s
-    if gap <= stale_after_s:
-        return 'fresh'
-    return 'hold' if gap <= max_hold_s else 'expired'
+import os
+import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from slam_bridge_common import (  # noqa: E402
+    FREE, OCCUPIED, UNKNOWN, LogOddsGrid, fit_ground_plane, hold_decision,
+    quat_to_matrix, split_by_height)
 
-UNKNOWN = -1
-FREE = 0
-OCCUPIED = 100
-
-
-class LogOddsGrid:
-    """Growable log-odds occupancy grid, integrated in bulk with numpy.
-
-    Replaces the old per-point Python Bresenham + hard overwrite: a cell now needs
-    repeated hits to become occupied and repeated misses to clear, so one noisy
-    depth return neither sticks forever nor blocks free space. 0.0 = never seen.
-    """
-
-    def __init__(self, resolution: float, size_m: float,
-                 l_hit: float = 0.85, l_miss: float = -0.4,
-                 l_min: float = -4.0, l_max: float = 4.0,
-                 occ_thresh: float = 1.0, free_thresh: float = -0.3):
-        self.res = resolution
-        n = int(math.ceil(size_m / resolution))
-        self.l = np.zeros((n, n), dtype=np.float32)
-        self.ox = None
-        self.oy = None
-        self.l_hit, self.l_miss = l_hit, l_miss
-        self.l_min, self.l_max = l_min, l_max
-        self.occ_thresh, self.free_thresh = occ_thresh, free_thresh
-
-    def center_on(self, x: float, y: float) -> None:
-        if self.ox is None:
-            self.ox = x - self.l.shape[1] * self.res / 2.0
-            self.oy = y - self.l.shape[0] * self.res / 2.0
-
-    def ensure_bounds(self, xs: np.ndarray, ys: np.ndarray) -> None:
-        if self.ox is None or xs.size == 0:
-            return
-        col = np.floor((xs - self.ox) / self.res).astype(np.int64)
-        row = np.floor((ys - self.oy) / self.res).astype(np.int64)
-        pad_l = max(0, -int(col.min()))
-        pad_r = max(0, int(col.max()) - (self.l.shape[1] - 1))
-        pad_b = max(0, -int(row.min()))
-        pad_t = max(0, int(row.max()) - (self.l.shape[0] - 1))
-        if pad_l or pad_r or pad_b or pad_t:
-            self.l = np.pad(self.l, ((pad_b, pad_t), (pad_l, pad_r)), mode='constant')
-            self.ox -= pad_l * self.res
-            self.oy -= pad_b * self.res
-
-    def _cells(self, xs, ys):
-        col = np.floor((xs - self.ox) / self.res).astype(np.int64)
-        row = np.floor((ys - self.oy) / self.res).astype(np.int64)
-        return row, col
-
-    def integrate(self, sx: float, sy: float,
-                  free_xy: np.ndarray, occ_xy: np.ndarray) -> None:
-        """Sensor at (sx, sy). free_xy: Nx2 ray endpoints that only clear space (floor
-        hits); occ_xy: Mx2 endpoints that also mark the end cell occupied."""
-        ends = np.vstack([free_xy, occ_xy]) if len(free_xy) + len(occ_xy) else None
-        if ends is None:
-            return
-        self.ensure_bounds(np.append(ends[:, 0], sx), np.append(ends[:, 1], sy))
-        d = np.hypot(ends[:, 0] - sx, ends[:, 1] - sy)
-        n_steps = max(2, int(math.ceil(d.max() / self.res)))
-        t = np.linspace(0.0, 1.0, n_steps, endpoint=False, dtype=np.float32)
-        # every ray sampled at the same n_steps: cheap, and cells are de-duplicated
-        # per frame below so over-sampling short rays does not double count.
-        rx = sx + (ends[:, 0:1] - sx) * t[None, :]
-        ry = sy + (ends[:, 1:2] - sy) * t[None, :]
-        r, c = self._cells(rx.ravel(), ry.ravel())
-        h, w = self.l.shape
-        ok = (r >= 0) & (r < h) & (c >= 0) & (c < w)
-        free_idx = np.unique(r[ok] * w + c[ok])
-        if len(occ_xy):
-            orr, occ = self._cells(occ_xy[:, 0], occ_xy[:, 1])
-            ook = (orr >= 0) & (orr < h) & (occ >= 0) & (occ < w)
-            occ_idx = np.unique(orr[ook] * w + occ[ook])
-        else:
-            occ_idx = np.empty(0, dtype=np.int64)
-        free_idx = np.setdiff1d(free_idx, occ_idx, assume_unique=True)
-        flat = self.l.reshape(-1)
-        flat[free_idx] = np.clip(flat[free_idx] + self.l_miss, self.l_min, self.l_max)
-        flat[occ_idx] = np.clip(flat[occ_idx] + self.l_hit, self.l_min, self.l_max)
-
-    def to_occupancy(self) -> np.ndarray:
-        out = np.full(self.l.shape, UNKNOWN, dtype=np.int8)
-        out[self.l <= self.free_thresh] = FREE
-        out[self.l >= self.occ_thresh] = OCCUPIED
-        return out
-
-
-def fit_ground_plane(pts_base: np.ndarray, near: float = 0.4, far: float = 3.0,
-                     max_tilt_deg: float = 15.0, bin_m: float = 0.3):
-    """Robust ground plane z = a*x + b*y + c in the base frame, or None.
-
-    Takes the lowest point of each bin_m cell in front of the robot, then does a
-    few trimmed least-squares passes so walls/obstacles do not drag the plane up.
-    Heights measured from it make the floor read ~0 on a slope AND when the robot
-    itself pitches on flat ground (a plain base-frame height gets one of the two wrong).
-    """
-    m = (pts_base[:, 0] > near) & (pts_base[:, 0] < far) & (np.abs(pts_base[:, 1]) < far)
-    p = pts_base[m]
-    if len(p) < 50:
-        return None
-    key = (np.floor(p[:, 0] / bin_m).astype(np.int64) * 100003
-           + np.floor(p[:, 1] / bin_m).astype(np.int64))
-    order = np.lexsort((p[:, 2], key))
-    first = np.r_[True, key[order][1:] != key[order][:-1]]
-    low = p[order][first]
-    if len(low) < 8:
-        return None
-    sel = np.ones(len(low), bool)
-    for _ in range(3):
-        A = np.c_[low[sel, 0], low[sel, 1], np.ones(sel.sum())]
-        coef, *_ = np.linalg.lstsq(A, low[sel, 2], rcond=None)
-        res = low[:, 2] - (low[:, 0] * coef[0] + low[:, 1] * coef[1] + coef[2])
-        sel = res < max(0.05, 1.5 * float(np.std(res[sel])))
-        if sel.sum() < 6:
-            return None
-    if math.degrees(math.atan(math.hypot(coef[0], coef[1]))) > max_tilt_deg:
-        return None
-    return float(coef[0]), float(coef[1]), float(coef[2])
-
-
-def split_by_height(pts_base: np.ndarray, min_h: float, max_h: float, plane=None):
-    """pts_base: Nx3 in the (tilt-aware) base frame. Returns (floor_mask, band_mask).
-    Below min_h = floor (clears space only); min_h..max_h = obstacle; above = ignored."""
-    h = pts_base[:, 2]
-    if plane is not None:
-        h = h - (plane[0] * pts_base[:, 0] + plane[1] * pts_base[:, 1] + plane[2])
-    return h <= min_h, (h > min_h) & (h < max_h)
+# Backward-compatible alias for the old private name.
+_quat_to_matrix = quat_to_matrix
 
 
 class OrbSlam3OccupancyBridge(Node):
@@ -540,14 +412,6 @@ class OrbSlam3OccupancyBridge(Node):
         msg.info = info
         msg.data = self._grid.to_occupancy().flatten().tolist()
         self._map_pub.publish(msg)
-
-
-def _quat_to_matrix(x: float, y: float, z: float, w: float) -> np.ndarray:
-    return np.array([
-        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
-        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
-        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
-    ])
 
 
 def main():

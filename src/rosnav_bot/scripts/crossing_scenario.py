@@ -34,7 +34,7 @@ START_TOLERANCE_M = 0.4    # the first true pose must be this close to the spawn
 SETTLE_S = 2.0             # keep scoring this long after Nav2 ends the goal
 TRIGGER_M = 0.3            # the mover starts when the robot has driven this far
 
-MOVER_SDF = f'''<?xml version="1.0"?>
+_MOVER_SDF_TEMPLATE = f'''<?xml version="1.0"?>
 <sdf version="1.8"><model name="{NAME}">
  <link name="link"><gravity>false</gravity>
   <inertial><mass>50</mass><inertia><ixx>3</ixx><iyy>3</iyy><izz>1.6</izz></inertia></inertial>
@@ -50,6 +50,42 @@ MOVER_SDF = f'''<?xml version="1.0"?>
   <publish_collision_pose>false</publish_collision_pose><update_frequency>20</update_frequency>
  </plugin>
 </model></sdf>'''
+
+# Visual-only upgrade (render_quality:=high): the cylinder visual is swapped for the textured person mesh that ships in
+# models/person_standing. The collision cylinder, inertial and plugins are the same bytes; test_render_quality.py checks it.
+# Mesh facts read from standing.dae: metres, z up, 1.9 m tall, feet at z = 0, x -0.28..0.27, y -0.25..0.07. Which way it
+# faces was NOT checked: PERSON_YAW assumes the front is along the mesh's +y; look at the first still and change it if not.
+PERSON_YAW = 1.5708
+_CYL_VISUAL = (f'<visual name="body"><geometry><cylinder><radius>{core.MOVER_RADIUS}</radius><length>0.6</length></cylinder></geometry>\n'
+               '   <material><ambient>0.85 0.15 0.1 1</ambient><diffuse>0.85 0.15 0.1 1</diffuse></material></visual>')
+
+
+def person_mesh_path():
+    here = os.path.dirname(os.path.realpath(__file__))
+    for base in (os.path.join(here, '..', 'models'),):
+        p = os.path.realpath(os.path.join(base, 'person_standing', 'meshes', 'standing.dae'))
+        if os.path.isfile(p):
+            return p
+    try:
+        from ament_index_python.packages import get_package_share_directory
+        return os.path.join(get_package_share_directory('rosnav_bot'), 'models', 'person_standing', 'meshes', 'standing.dae')
+    except Exception:  # noqa: BLE001
+        return 'model://person_standing/meshes/standing.dae'
+
+
+def mover_sdf(render_quality='off'):
+    """The mover model SDF. 'off' (default) is exactly MOVER_SDF; 'high' only replaces the visual with the person mesh."""
+    if render_quality in ('', 'off', None):
+        return _MOVER_SDF_TEMPLATE
+    if render_quality != 'high':
+        raise ValueError(f"render_quality must be 'off' or 'high', got {render_quality!r}")
+    assert _CYL_VISUAL in _MOVER_SDF_TEMPLATE
+    person = (f'<visual name="body"><pose>-0.09 0 -0.30 0 0 {PERSON_YAW}</pose><geometry><mesh>'
+              f'<uri>file://{person_mesh_path()}</uri></mesh></geometry></visual>')
+    return _MOVER_SDF_TEMPLATE.replace(_CYL_VISUAL, person)
+
+
+MOVER_SDF = mover_sdf('off')
 
 
 def world_pose(trial, spawn):
@@ -70,13 +106,14 @@ class Scenario(Node):
         super().__init__('crossing_scenario')
         for k, v in dict(kind='crossing', seed=0, goal_distance=5.0, robot_speed=0.3, timeout=60.0, spawn_x=0.0,
                          spawn_y=0.0, spawn_yaw=0.0, world='empty_room', out='crossing_trial.json', arm='',
-                         spawn=True).items():
+                         spawn=True, render_quality='off').items():
             self.declare_parameter(k, v)
         g = lambda k: self.get_parameter(k).value
         self.trial = core.make_trial(g('kind'), int(g('seed')), float(g('goal_distance')), float(g('robot_speed')))
         self.timeout, self.out, self.arm = float(g('timeout')), g('out'), g('arm')
         self.spawn = (float(g('spawn_x')), float(g('spawn_y')), float(g('spawn_yaw')))
         self.world, self.do_spawn = g('world'), bool(g('spawn'))
+        self.render_quality = str(g('render_quality')).strip().lower() or 'off'
         self.score = core.Score(self.trial['goal'])
         self.mover = None                      # map frame (x, y), Gazebo truth
         self.mover_start = None                # sim time the mover was told to go
@@ -105,7 +142,7 @@ class Scenario(Node):
              f'/model/{NAME}/pose@geometry_msgs/msg/Pose[gz.msgs.Pose'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
         path = os.path.join(tempfile.mkdtemp(prefix='crossing_'), NAME + '.sdf')
         with open(path, 'w') as f:
-            f.write(MOVER_SDF)
+            f.write(mover_sdf(self.render_quality))
         x, y, yaw = world_pose(self.trial, self.spawn)
         r = subprocess.run(['ros2', 'run', 'ros_gz_sim', 'create', '-world', self.world, '-file', path, '-name', NAME,
                             '-x', f'{x:.3f}', '-y', f'{y:.3f}', '-z', '0.31', '-Y', f'{yaw:.4f}'],

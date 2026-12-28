@@ -49,3 +49,14 @@ def test_low_rates_mean_overloaded_sim():
 def test_static_map_warns_only_for_slam_robot():
     assert doc.diagnose({**OK, 'slam': True}, map_growing=False)[0][0] == 'WARN'
     assert doc.diagnose(OK, map_growing=False) == [('OK', 'healthy')]
+
+
+def test_visual_tracking_signals():
+    import importlib.util, os
+    spec = importlib.util.spec_from_file_location('rd', os.path.join(os.path.dirname(__file__), '..', 'scripts', 'rosnav_doctor.py'))
+    rd = importlib.util.module_from_spec(spec); spec.loader.exec_module(rd)
+    base = dict(tf_map_odom_age=0.1, tf_odom_base_age=0.1, nav2_active=True, odom_hz=20.0, scan_hz=10.0, slam=True)
+    assert rd.diagnose(base) == [('OK', 'healthy')]                                   # signals absent: unchanged
+    assert rd.worst(rd.diagnose(dict(base, vslam_lost=True))) == 'ERROR'
+    assert rd.worst(rd.diagnose(dict(base, vslam_health=0.1))) == 'WARN'
+    assert rd.diagnose(dict(base, vslam_lost=False, vslam_health=0.9)) == [('OK', 'healthy')]

@@ -32,6 +32,9 @@ class _FakeLogger:
     def warn(self, *a, **k):
         pass
 
+    def error(self, *a, **k):
+        pass
+
 
 def make_bare(**attrs):
     """A FrontierExplorer instance with __init__ skipped (no rclpy/Nav2
@@ -835,3 +838,359 @@ def test_blacklist_expiry_lets_a_frontier_be_retried():
     node._expire_blacklist()
     assert node._visited == [] and node._fail_counts == []
     assert make_bare()._expire_blacklist() is None
+
+
+# --- camera-robot extras (camera_explore.py): both default off, hooks tested here ------------------------
+
+def test_track_blind_penalty_demotes_a_blind_approach_only_when_enabled():
+    import sys
+    sys.path.append(os.path.join(os.path.dirname(__file__), '..', 'scripts'))
+    import camera_explore as ce
+    m = ce.TrackQualityMap(cell=0.5, alpha=1.0)
+    for x in np.arange(1.0, 4.0, 0.25):
+        m.update(x, 0.0, 0.0, 0.0)                       # blind while heading +x along y=0
+    base = dict(_scorer='utility', _suspect_ratio=3.0, _suspect_penalty=8.0, _suspect_buffer=1.0,
+                _gain_scale=1.0, _potential_scale=3.0, _info_w=3.0, _current_goal=None, _hyst_r=2.0, _hyst_gain=1.5)
+    blind_f = {'size_m': 1.0, 'info_gain': 1.0, 'point': (5.0, 0.0), 'clearance': 1.0}
+    clear_f = dict(blind_f, point=(5.0, 3.0))
+    off = make_bare(**base)
+    assert off._score_frontier(blind_f, 1.0) == pytest.approx(off._score_frontier(clear_f, 1.0))
+    on = make_bare(_track_map=m, _track_blind_weight=8.0, **base)
+    on._robot_position = lambda: (0.0, 0.0)
+    assert on._score_frontier(blind_f, 1.0) < on._score_frontier(clear_f, 1.0) - 1.0
+
+
+def test_goal_yaw_best_view_faces_unknown_and_identity_returns_none():
+    unknown = np.zeros((60, 60), bool)
+    unknown[:, 40:] = True
+    occupied = np.zeros_like(unknown)
+    cast = FrontierExplorer._info_gain_fov_cast
+    node = make_bare(_goal_yaw_mode='best_view', _goal_yaw_headings=16, _grid_ctx=(unknown, occupied, 0.05, 0.0, 0.0),
+                     _info_gain_max_depth=2.0, _info_gain_fov=1.57, _info_gain_angular_res=0.05)
+    node._info_gain_fov_cast = lambda *a: cast(node, *a)
+    node._robot_position = lambda: (1.0, 1.5)
+    node.get_logger = lambda: SimpleNamespace(info=lambda *_: None)
+    yaw = node._goal_yaw(1.0, 1.5)                       # goal cell (30, 20): unknown starts 1 m (20 cells) to +x
+    assert yaw is not None and abs(yaw) < 0.5
+    off = make_bare(_goal_yaw_mode='identity', _grid_ctx=None)
+    assert off._goal_yaw(1.0, 1.5) is None
+
+
+# ----------------------------------------------------------------------
+# Failure growth, distance_remaining watchdog, goal switch margin,
+# finish reasons, post-goal settle, exploration_status
+# ----------------------------------------------------------------------
+def test_failed_frontier_growth_bumps_count_and_caps_radius():
+    explorer = make_bare(
+        _failed_frontiers=[], _failed_frontier_cooldown=120.0,
+        _failed_frontier_min_radius=0.75, _failed_frontier_max_radius=1.5,
+        _failed_frontier_radius_scale=0.35, _suspect_ratio=3.0,
+        _failed_frontier_growth=0.5)
+    explorer._remember_failed_frontier((1.0, 2.0))
+    explorer._remember_failed_frontier((1.2, 2.0))
+    assert len(explorer._failed_frontiers) == 1
+    entry = explorer._failed_frontiers[0]
+    assert entry['count'] == 2 and entry['radius'] == pytest.approx(1.25)
+    explorer._remember_failed_frontier((1.2, 2.0))
+    explorer._remember_failed_frontier((1.2, 2.0))
+    assert explorer._failed_frontiers[0]['radius'] == pytest.approx(1.5)
+
+
+def test_failed_frontier_growth_off_appends_separate_entries():
+    explorer = make_bare(
+        _failed_frontiers=[], _failed_frontier_cooldown=120.0,
+        _failed_frontier_min_radius=0.75, _failed_frontier_max_radius=3.0,
+        _failed_frontier_radius_scale=0.35, _suspect_ratio=3.0,
+        _failed_frontier_growth=0.0)
+    explorer._remember_failed_frontier((1.0, 2.0))
+    explorer._remember_failed_frontier((1.2, 2.0))
+    assert len(explorer._failed_frontiers) == 2
+
+
+def _fb(dist):
+    return SimpleNamespace(feedback=SimpleNamespace(distance_remaining=dist))
+
+
+def test_nav_stall_watchdog_tracks_best_distance_and_times_out():
+    import time
+    explorer = make_bare(
+        _nav_progress_min_delta=0.15, _nav_stall_timeout=30.0,
+        _nav_best_dist=None, _nav_best_dist_time=time.monotonic())
+    explorer._feedback_cb(_fb(5.0))
+    assert explorer._nav_best_dist == 5.0
+    t = explorer._nav_best_dist_time
+    explorer._feedback_cb(_fb(4.9))          # < min delta: anchor and clock kept
+    assert explorer._nav_best_dist == 5.0 and explorer._nav_best_dist_time == t
+    explorer._feedback_cb(_fb(4.0))          # real progress resets clock
+    assert explorer._nav_best_dist_time >= t
+    assert explorer._navigation_stalled() is False
+    explorer._nav_best_dist_time = time.monotonic() - 31.0
+    assert explorer._navigation_stalled() is True
+    explorer._nav_stall_timeout = 0.0
+    assert explorer._navigation_stalled() is False
+
+
+def test_nav_stall_watchdog_smooth_slow_progress_is_not_a_stall(monkeypatch):
+    import time
+    now = [1000.0]
+    monkeypatch.setattr(time, 'monotonic', lambda: now[0])
+    explorer = make_bare(
+        _nav_progress_min_delta=0.15, _nav_stall_timeout=30.0,
+        _nav_best_dist=None, _nav_best_dist_time=now[0])
+    dist = 10.0
+    for _ in range(600):                     # 60 s at 10 Hz, 0.02 m per message
+        explorer._feedback_cb(_fb(dist))
+        assert explorer._navigation_stalled() is False
+        dist -= 0.02
+        now[0] += 0.1
+
+
+def test_reset_navigation_progress_clears_best_distance():
+    explorer = make_bare(_nav_best_dist=3.0, _nav_best_dist_time=0.0,
+                         _map_free_cells=10)
+    explorer._robot_position = lambda: (0.0, 0.0)
+    explorer._robot_yaw = lambda: 0.0
+    explorer._reset_navigation_progress()
+    assert explorer._nav_best_dist is None and explorer._nav_best_dist_time > 0.0
+
+
+def _pick_explorer(margin, current):
+    ex = make_bare(
+        _failed_frontiers=[], _min_viable_dist=0.1, _min_goal_dist=0.1,
+        _goal_switch_margin=margin, _current_goal=current, _scorer='nearest',
+        _min_turn_r=0.0, _visited_relax_streak=0, _min_info_gain=0.0,
+        _suspect_hard_ratio=6.0, _iteration=1, _robot_yaw=lambda: 0.0)
+    ex._expire_blacklist = lambda: None
+    ex._path_distance_map = lambda pos: None
+    ex._frontier_path_distance = lambda f, pd: f['d']
+    ex._already_visited = lambda x, y: False
+    ex._costmap_allows = lambda x, y: True
+    ex._near_stuck = lambda x, y: False
+    ex._beside_visited = lambda x, y: False
+    ex._score_frontier = lambda f, d: f['score']
+    ex._recently_failed = lambda x, y: False
+    return ex
+
+
+def _fr(x, score):
+    return {'point': (x, 0.0), 'd': 1.0, 'score': score, 'size_m': 1.0,
+            'info_gain': 0.0}
+
+
+def test_goal_switch_margin_keeps_incumbent_unless_clearly_beaten():
+    frs = [_fr(5.0, 10.0), _fr(9.0, 10.5)]
+    ex = _pick_explorer(0.15, (5.0, 0.0))
+    assert ex._best_frontier(frs, (0.0, 0.0))[0] == (5.0, 0.0)
+    frs = [_fr(5.0, 10.0), _fr(9.0, 12.0)]
+    assert ex._best_frontier(frs, (0.0, 0.0))[0] == (9.0, 0.0)
+    off = _pick_explorer(0.0, (5.0, 0.0))
+    assert off._best_frontier([_fr(5.0, 10.0), _fr(9.0, 10.5)], (0.0, 0.0))[0] == (9.0, 0.0)
+
+
+class _CapturePub:
+    def __init__(self):
+        self.msgs = []
+
+    def publish(self, m):
+        self.msgs.append(m)
+
+
+def test_finish_exploration_publishes_status_with_reason(monkeypatch):
+    import time
+    pub = _CapturePub()
+    ex = make_bare(
+        _save_proc=None, _map_save_path='', _session_path='', _finish_reason='plateau',
+        _goals_reached=4, _start_time=time.monotonic() - 10.0, _status_pub=pub,
+        _map=SimpleNamespace(info=SimpleNamespace(resolution=0.5)),
+        _map_free_cells=100, _explorable_m2=50.0)
+    with pytest.raises(SystemExit):
+        ex._finish_exploration()
+    data = json.loads(pub.msgs[0].data)
+    assert data['reason'] == 'plateau' and data['goals_reached'] == 4
+    assert data['coverage'] == pytest.approx(0.5) and data['elapsed_s'] >= 10.0
+
+
+def test_publish_status_defaults_to_unknown_reason_without_publisher():
+    ex = make_bare(_goals_reached=0, _start_time=None, _map=None)
+    assert ex._publish_status()['reason'] == 'unknown'
+
+
+def test_post_goal_settle_holds_goals_after_success():
+    succ = frontier_explorer.GoalStatus.STATUS_SUCCEEDED
+    obj = _result_obj(goal=(-0.06, -0.13), start=(0.0, 0.0), pos=(0.0, 0.0))
+    obj._post_goal_settle = 2.0
+    obj._result_cb(_Future(succ))
+    assert obj._hold_goals_until > time_now() + 1.0
+
+
+# ----------------------------------------------------------------------
+# External fall signal (fall_signal_topic)
+# ----------------------------------------------------------------------
+class _Handle:
+    def __init__(self):
+        self.cancelled = 0
+
+    def cancel_goal_async(self):
+        self.cancelled += 1
+
+
+def _fall_bare(topic='/fallen', **kw):
+    ev = []
+    attrs = dict(
+        _fall_topic=topic, _fall_recover_s=5.0, _fall_give_up_s=120.0,
+        _fall_signal=False, _fall_since=None, _fall_clear_since=None,
+        _navigating=False, _current_goal=None, _current_goal_handle=None,
+        _current_frontier_meta=None, _ignore_next_result=False,
+        _hold_goals_until=0.0, _finish_reason=None, _iteration=1,
+        _failures=[])
+    attrs.update(kw)
+    obj = make_bare(**attrs)
+    obj._xl_event = lambda kind, reason='', goal_id=None, **f: ev.append((kind, reason))
+    obj._register_failure = lambda *a, **k: obj._failures.append(a)
+    obj._finish_exploration = lambda: (_ for _ in ()).throw(SystemExit(0))
+    return obj, ev
+
+
+def _fall_active_goal(obj):
+    h = _Handle()
+    obj._navigating = True
+    obj._current_goal = (1.0, 2.0)
+    obj._current_goal_handle = h
+    return h
+
+
+def test_fall_off_by_default():
+    obj, ev = _fall_bare(topic='', _fall_signal=True)
+    h = _fall_active_goal(obj)
+    assert obj._handle_fall() is False
+    assert h.cancelled == 0 and obj._navigating and ev == []
+
+
+def test_fall_cancels_active_goal_with_distinct_reason():
+    obj, ev = _fall_bare()
+    h = _fall_active_goal(obj)
+    obj._fall_cb(SimpleNamespace(data=True))
+    assert obj._handle_fall() is True
+    assert h.cancelled == 1 and obj._ignore_next_result
+    assert not obj._navigating and obj._current_goal_handle is None
+    assert ('cancel', 'fall') in ev
+
+
+def test_fall_does_not_blacklist_or_count_retry():
+    obj, _ = _fall_bare()
+    _fall_active_goal(obj)
+    obj._fall_signal = True
+    obj._handle_fall()
+    assert obj._failures == []
+
+
+def test_fall_holds_goals_until_recovered(monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(frontier_explorer.time, 'monotonic', lambda: clock[0])
+    obj, ev = _fall_bare()
+    _fall_active_goal(obj)
+    obj._fall_signal = True
+    assert obj._handle_fall() is True
+    assert obj._hold_goals_until >= clock[0] + 5.0
+    obj._fall_signal = False
+    clock[0] += 1.0
+    assert obj._handle_fall() is True          # cleared, still inside fall_recover_s
+    clock[0] += 3.0
+    assert obj._handle_fall() is True
+    clock[0] += 2.5                             # 6.5s since cleared
+    assert obj._handle_fall() is False
+    assert obj._fall_since is None
+    assert ('resume', 'fall_recovered') in ev
+
+
+def test_fall_signal_flicker_restarts_recovery(monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(frontier_explorer.time, 'monotonic', lambda: clock[0])
+    obj, _ = _fall_bare()
+    obj._fall_signal = True
+    obj._handle_fall()
+    obj._fall_signal = False
+    clock[0] += 4.0
+    assert obj._handle_fall() is True
+    obj._fall_signal = True
+    clock[0] += 0.5
+    obj._handle_fall()
+    obj._fall_signal = False
+    clock[0] += 4.0
+    assert obj._handle_fall() is True           # timer restarted, 4s < 5s
+
+
+def test_fall_give_up_finishes_robot_fallen(monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(frontier_explorer.time, 'monotonic', lambda: clock[0])
+    obj, ev = _fall_bare()
+    obj._fall_signal = True
+    assert obj._handle_fall() is True
+    clock[0] += 121.0
+    with pytest.raises(SystemExit):
+        obj._handle_fall()
+    assert obj._finish_reason == 'robot_fallen'
+    assert ('finish', 'robot_fallen') in ev
+
+
+def test_fall_give_up_zero_never_finishes(monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(frontier_explorer.time, 'monotonic', lambda: clock[0])
+    obj, _ = _fall_bare(_fall_give_up_s=0.0)
+    obj._fall_signal = True
+    obj._handle_fall()
+    clock[0] += 10000.0
+    assert obj._handle_fall() is True
+    assert obj._finish_reason is None
+
+
+def test_fall_no_goal_active_no_cancel_no_event():
+    obj, ev = _fall_bare()
+    obj._fall_signal = True
+    assert obj._handle_fall() is True           # goals held, but nothing to cancel
+    assert ev == [] and obj._failures == []
+
+
+# ----------------------------------------------------------------------
+# Goal-timeout cancel logging and all_suppressed finish reason
+# ----------------------------------------------------------------------
+def test_goal_timeout_cancel_is_logged_with_reason_goal_timeout():
+    ev = []
+    h = _Handle()
+    e = make_bare(
+        _save_proc=None, _navigating=True, _hold_goals_until=0.0, _goal_sent_time=0.0,
+        _current_goal=(1.0, 2.0), _current_goal_handle=h, _current_frontier_meta={},
+        _ignore_next_result=False, _local_min_timeout=40.0, _nav_progress_min_delta=0.15,
+        _nav_stall_timeout=30.0, _iteration=3)
+    e._handle_fall = lambda: False
+    e._map_frame_jumped = lambda: False
+    e._goal_time_limit = lambda d: 0.0
+    e._xl_event = lambda kind, reason='', goal_id=None, **f: ev.append((kind, reason))
+    e._register_failure = lambda *a, **k: None
+    e._explore()
+    assert ev == [('cancel', 'goal_timeout')]
+    assert e._navigating is False
+
+
+@pytest.mark.parametrize('pick,expected', [
+    ({'n_failed': 2}, 'all_suppressed'),
+    ({'n_suspicious': 1}, 'all_suppressed'),
+    ({'n_failed': 1, 'n_suspicious': 1, 'n_visited': 4}, 'all_suppressed'),
+    ({'n_visited': 5, 'n_costmap': 2, 'n_near': 1}, 'no_frontiers'),
+    ({}, 'no_frontiers')])
+def test_exhausted_reason(pick, expected):
+    assert FrontierExplorer._exhausted_reason(pick) == expected
+
+
+def test_explore_finish_marks_all_suppressed_when_only_suspicious_left():
+    e, spins, finished = _cold_explorer()
+    e._iteration = 2
+    e._goals_reached = 3
+    e._forgive_rounds = 3
+    e._wait_out_pocket = lambda pos, reason: False
+    e._confirm_empty = lambda reason: True
+    e._relax_suspicious = lambda: False
+    e._xl_event = lambda *a, **k: None
+    e._finish_reason = None
+    e._explore()
+    assert finished == [True] and e._finish_reason == 'all_suppressed'

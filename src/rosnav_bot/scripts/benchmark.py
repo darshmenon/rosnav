@@ -60,6 +60,12 @@ All modes write <out_dir>/<label>_<mode>.json (out_dir default
 writes charts + an HTML dashboard next to the first input unless
 -p out_dir:=... / -p out_html:=... override that; -p charts:=false skips
 chart/dashboard generation and only prints the table.
+
+Opt-in run card (default off, outputs unchanged): -p passport:=true (or env
+PASSPORT=1) also writes <out_dir>/<label>_<mode>.passport.json via
+benchmark_passport.write_card, with the report's numeric metrics. Optional
+-p passport_params:=<yaml> -p passport_world:=<sdf> -p passport_seed:=<int>
+-p passport_launch:="<launch command>" fill the card's provenance fields.
 """
 
 import base64
@@ -124,6 +130,30 @@ def _provenance() -> dict:
     }
 
 
+_PASSPORT = {}   # set by main() from -p passport*; empty dict = passport off
+
+
+def _passport_enabled() -> bool:
+    return bool(_PASSPORT.get('enabled')) or os.environ.get('PASSPORT') == '1'
+
+
+def _write_passport(report_path: str, data: dict, logger):
+    try:
+        import sys
+        sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+        import benchmark_passport as bp
+        out = report_path[:-len('.json')] + '.passport.json'
+        seed = _PASSPORT.get('seed')
+        bp.write_card(out, params=_PASSPORT.get('params') or None, world=_PASSPORT.get('world') or None,
+                      seed=None if seed in (None, -1) else int(seed),
+                      launch=_PASSPORT.get('launch') or None,
+                      metrics=bp.flat_numeric_metrics(data),
+                      cwd=os.path.dirname(os.path.realpath(__file__)))
+        logger.info(f'Passport written: {out}')
+    except Exception as e:  # never let the optional card break a benchmark
+        logger.warning(f'passport not written: {e}')
+
+
 def _write_report(out_dir: str, label: str, mode: str, data: dict, logger):
     path = os.path.join(out_dir, f'{label}_{mode}.json')
     data['label'] = label
@@ -133,6 +163,8 @@ def _write_report(out_dir: str, label: str, mode: str, data: dict, logger):
     with open(path, 'w') as f:
         json.dump(data, f, indent=2)
     logger.info(f'Report written: {path}')
+    if _passport_enabled():
+        _write_passport(path, data, logger)
     return path
 
 
@@ -171,6 +203,7 @@ class SlamBenchmark(Node):
 
         self._start = time.time()
         self._samples = []  # (t, free, occupied, unknown, total)
+        self._sample_path_m = []   # cumulative distance driven at each map sample (parallel to _samples)
         self._converged_at = None
         self.done = False
 
@@ -196,6 +229,7 @@ class SlamBenchmark(Node):
         t = time.time() - self._start
         self._res = float(msg.info.resolution) or self._res
         self._samples.append((t, free, occupied, unknown, total))
+        self._sample_path_m.append(self._path_m)
 
         if self._converged_at is None and self._samples:
             final_known = free + occupied
@@ -225,6 +259,11 @@ class SlamBenchmark(Node):
         self._path_m += path_step(self._odom_prev, p)
         self._odom_prev = p
 
+    def _sample_paths(self):
+        """Cumulative path per sample, padded with None if a sample has no recorded distance."""
+        paths = list(getattr(self, '_sample_path_m', []))
+        return paths + [None] * (len(self._samples) - len(paths))
+
     def _true_pct(self, free):
         """Free area over the world's explorable area (None if that area was not given)."""
         if self._explorable_m2 <= 0.0:
@@ -252,8 +291,10 @@ class SlamBenchmark(Node):
             'converge_threshold': self._converge_threshold,
             'coverage_timeline': [
                 {'t': round(s[0], 1), 'coverage_pct': round((s[1] + s[2]) / s[4] * 100.0, 2),
-                 'coverage_true_pct': self._true_pct(s[1])}
-                for s in self._samples
+                 'coverage_true_pct': self._true_pct(s[1]),
+                 # cumulative distance driven when this map sample arrived (None if not tracked)
+                 'path_length_m': round(p, 2) if p is not None else None}
+                for s, p in zip(self._samples, self._sample_paths())
             ],
         }
         _write_report(self._out_dir, self._label, 'slam', report, self.get_logger())
@@ -270,6 +311,38 @@ def _load_goals(path: str):
     raw = data.get('waypoints', [])
     return [(float(w[0]), float(w[1]), float(w[2]) if len(w) > 2 else 0.0) for w in raw] or \
         [(2.0, 0.0, 0.0), (2.0, 2.0, 90.0), (0.0, 2.0, 180.0), (0.0, 0.0, -90.0)]
+
+
+def _load_goal_seeds(path: str, n: int):
+    """Per-goal seeds from an optional `seeds:` list in the goals file.
+
+    Default (no file, no key) is 0..n-1, i.e. the goal index, as before. A given list must
+    hold n distinct integers; otherwise ValueError, so a bad seed list never runs silently.
+    """
+    if not HAS_YAML or not path or not os.path.isfile(os.path.expanduser(path)):
+        return list(range(n))
+    with open(os.path.expanduser(path)) as f:
+        data = yaml.safe_load(f) or {}
+    seeds = data.get('seeds')
+    if seeds is None:
+        return list(range(n))
+    if (not isinstance(seeds, list) or len(seeds) != n
+            or any(isinstance(x, bool) or not isinstance(x, int) for x in seeds)
+            or len(set(seeds)) != n):
+        raise ValueError(f'seeds must be {n} distinct integers, one per goal')
+    return list(seeds)
+
+
+def _invalid_run(index, seed, goal, reason):
+    """A trial that never ran for infrastructure reasons: excluded from the success rate."""
+    gx, gy, gyaw = goal
+    return {
+        'goal_index': index, 'seed': seed, 'goal': {'x': gx, 'y': gy, 'yaw_deg': gyaw},
+        'success': False, 'invalid': True, 'invalid_reason': reason,
+        'start_localization_error_m': None,
+        'elapsed_sec': 0.0, 'num_recoveries': 0, 'goal_error_m': None,
+        'actual_path_len_m': 0.0, 'planned_path_len_m': None,
+        'avg_speed_mps': None, 'path_efficiency': None, 'goal_error_frame': 'gt'}
 
 
 class NavBenchmark(Node):
@@ -307,6 +380,44 @@ class NavBenchmark(Node):
         self._settle_s = float(self.get_parameter('settle_s').value)
         self._out_dir = _out_dir(self.get_parameter('out_dir').value)
         self._goals = _load_goals(self.get_parameter('goals_file').value)
+        self._seeds = _load_goal_seeds(self.get_parameter('goals_file').value, len(self._goals))
+        # Both default to 0 = off, i.e. the old behaviour.
+        # goal_timeout_sec: cancel a goal that runs longer and count it as a failure.
+        # max_infra_failures: after this many goals in a row that Nav2 never accepted, mark
+        # the rest invalid (sim or Nav2 is down) instead of waiting on each one.
+        self.declare_parameter('goal_timeout_sec', 0.0)
+        self.declare_parameter('max_infra_failures', 0)
+        self._goal_timeout_s = float(self.get_parameter('goal_timeout_sec').value)
+        self._max_infra = int(self.get_parameter('max_infra_failures').value)
+        self._infra_streak = 0
+        # spawn_check_m > 0: before the first goal, if AMCL and the ground truth (which uses
+        # spawn_x/y/yaw to reach the map frame) are still more than this apart after settling,
+        # the spawn parameters do not match the world: every trial is INVALID at once.
+        # instant_success_s > 0: a goal Nav2 calls SUCCEEDED in under this many seconds while the
+        # robot is still far from it and its ground-truth track is flat (< 5 cm) is INVALID
+        # (instant false success, the controller_server TF-freeze signature), not a failure.
+        # Both default to 0 = off, the old behaviour.
+        self.declare_parameter('spawn_check_m', 0.0)
+        self.declare_parameter('instant_success_s', 0.0)
+        self._spawn_check_m = float(self.get_parameter('spawn_check_m').value)
+        self._instant_s = float(self.get_parameter('instant_success_s').value)
+        # Collisions from Gazebo contact messages; off unless contacts_topic is set (needs a
+        # contact sensor on the robot, bridged as ros_gz_interfaces/Contacts). max_collisions
+        # < 0 only records the count; >= 0 makes a goal with more collisions a FAILURE, never
+        # an invalid trial. See docs/NAV_COLLISION_DESIGN.md.
+        self.declare_parameter('contacts_topic', '')
+        self.declare_parameter('contacts_robot', '')
+        self.declare_parameter('max_collisions', -1)
+        self._max_collisions = int(self.get_parameter('max_collisions').value)
+        self._collisions = None
+        topic = self.get_parameter('contacts_topic').value
+        if topic:
+            import sys
+            sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+            from ros_gz_interfaces.msg import Contacts
+            from collision_count import CollisionCounter
+            self._collisions = CollisionCounter(robot=self.get_parameter('contacts_robot').value)
+            self.create_subscription(Contacts, topic, self._contacts_cb, 50)
         odom_topic = self.get_parameter('odom_topic').value
         self._localizer = self.get_parameter('localizer').value
 
@@ -354,6 +465,19 @@ class NavBenchmark(Node):
     def _amcl_cb(self, msg: PoseWithCovarianceStamped):
         self._map_xy = (msg.pose.pose.position.x, msg.pose.pose.position.y)
 
+    def _start_error(self, executor):
+        """AMCL-to-ground-truth distance at the start, after up to settle_s for AMCL to converge."""
+        t0, err = time.time(), None
+        while True:
+            m, g = self._map_pose_xy(), self._gt_map_xy
+            err = _dist(m[0], m[1], g[0], g[1]) if m and g else None
+            if err is None or err <= self._spawn_check_m or time.time() - t0 >= self._settle_s:
+                return err
+            executor.spin_once(timeout_sec=0.2)
+
+    def _contacts_cb(self, msg):
+        self._collisions.feed(time.time(), msg)
+
     def _odom_cb(self, msg: Odometry):
         x = msg.pose.pose.position.x
         y = msg.pose.pose.position.y
@@ -361,7 +485,8 @@ class NavBenchmark(Node):
             self._odom_dist += _dist(*self._last_odom_xy, x, y)
         self._last_odom_xy = (x, y)
 
-    def run(self):
+    def run(self, navigator=None):
+        """Run the goals. `navigator` is for tests: a stand-in for BasicNavigator."""
         from nav2_simple_commander.robot_navigator import BasicNavigator, TaskResult
 
         # Our own executor for this node's /odom subscription, kept separate
@@ -378,7 +503,7 @@ class NavBenchmark(Node):
         own_executor = rclpy.executors.SingleThreadedExecutor()
         own_executor.add_node(self)
 
-        nav = BasicNavigator()
+        nav = navigator if navigator is not None else BasicNavigator()
         if self._localizer in ('', 'none'):
             # slam_toolbox in this repo's launch isn't lifecycle-managed
             # (no <node>/get_state service) — waitUntilNav2Active() would
@@ -394,7 +519,16 @@ class NavBenchmark(Node):
         while time.time() - t_spin < 2.0:
             own_executor.spin_once(timeout_sec=0.1)
 
-        for i, (gx, gy, gyaw_deg) in enumerate(self._goals):
+        goal_list = list(enumerate(self._goals))
+        if self._spawn_check_m > 0:
+            err = self._start_error(own_executor)
+            if err is not None and err > self._spawn_check_m:
+                reason = (f'spawn mismatch: AMCL is {err:.2f} m from ground truth at the start '
+                          f'(spawn_x/y/yaw = {self._spawn}); every trial invalid, nothing was sent')
+                self.get_logger().error(f'[nav] {reason}')
+                results.extend(_invalid_run(j, self._seeds[j], g, reason) for j, g in goal_list)
+                goal_list = []
+        for i, (gx, gy, gyaw_deg) in goal_list:
             own_executor.spin_once(timeout_sec=0.1)
             start_xy = self._map_pose_xy() or self._last_odom_xy
             start_dist = self._odom_dist
@@ -423,7 +557,8 @@ class NavBenchmark(Node):
                     f'[nav] goal {i+1}: INVALID start — AMCL pose is {loc_err:.2f} m from '
                     f'ground truth; skipping (rerun this trial)')
                 results.append({
-                    'goal_index': i, 'goal': {'x': gx, 'y': gy, 'yaw_deg': gyaw_deg},
+                    'goal_index': i, 'seed': self._seeds[i],
+                    'goal': {'x': gx, 'y': gy, 'yaw_deg': gyaw_deg},
                     'success': False, 'invalid': True,
                     'invalid_reason': f'start localization error {loc_err:.2f} m',
                     'start_localization_error_m': round(loc_err, 3),
@@ -463,12 +598,20 @@ class NavBenchmark(Node):
                 self.get_logger().warn(f'[nav] getPath failed: {exc}')
 
             t0 = time.time()
+            col0 = self._collisions.events if self._collisions else 0
             accepted = nav.goToPose(goal)
             num_recoveries = 0
             track_len, track_last, track_t = 0.0, start_xy, 0.0
             gt_len, gt_last = 0.0, self._gt_map_xy
             track = []  # per-0.5s [t, map_xy, gt_map_xy, odom_xy] for post-hoc diagnosis
+            timed_out = False
             while not nav.isTaskComplete():
+                if self._goal_timeout_s > 0 and time.time() - t0 > self._goal_timeout_s:
+                    timed_out = True
+                    self.get_logger().warn(
+                        f'[nav] goal {i+1}: no result after {self._goal_timeout_s:.0f} s, cancelling')
+                    nav.cancelTask()
+                    break
                 if time.time() - track_t > 0.5:
                     track_t = time.time()
                     cur = self._map_pose_xy()
@@ -493,7 +636,11 @@ class NavBenchmark(Node):
             result = nav.getResult()
             # Nav2's own verdict, then cross-checked against measured error below.
             nav_success = accepted is not False and result == TaskResult.SUCCEEDED
-            success = nav_success
+            success = nav_success and not timed_out
+            own_executor.spin_once(timeout_sec=0.05)
+            n_col = (self._collisions.events - col0) if self._collisions else None
+            if n_col is not None and 0 <= self._max_collisions < n_col:
+                success = False
             actual_len = self._odom_dist - start_dist
             own_executor.spin_once(timeout_sec=0.2)  # drain a final /amcl_pose
             map_xy = self._map_pose_xy()
@@ -520,11 +667,22 @@ class NavBenchmark(Node):
             # localisation noise) before counting a success.
             if success and goal_error is not None and goal_error > self._success_tol_m:
                 success = False
+            instant_false = (self._instant_s > 0 and nav_success and not timed_out
+                             and elapsed < self._instant_s and gt_len < 0.05
+                             and goal_error is not None and goal_error > self._success_tol_m)
+            if instant_false:
+                self.get_logger().warn(
+                    f'[nav] goal {i+1}: Nav2 reported success after {elapsed:.2f} s with the robot '
+                    f'{goal_error:.2f} m away and not moving; marking INVALID (instant false success)')
 
             run = {
                 'goal_index': i,
+                'seed': self._seeds[i],
                 'goal': {'x': gx, 'y': gy, 'yaw_deg': gyaw_deg},
                 'success': success,
+                'timed_out': timed_out,
+                'collisions': n_col,
+                'instant_false_success': instant_false,
                 'elapsed_sec': round(elapsed, 2),
                 'planned_path_len_m': round(planned_len, 3) if planned_len else None,
                 'actual_path_len_m': round(actual_len, 3),
@@ -546,7 +704,21 @@ class NavBenchmark(Node):
                                         if map_xy else None),
                 'straight_line_m': round(_dist(start_xy[0], start_xy[1], gx, gy), 3) if start_xy else None,
             }
+            if instant_false:
+                run.update(invalid=True, success=False,
+                           invalid_reason='instant false success (controller_server TF freeze suspected)')
             results.append(run)
+            self._infra_streak = self._infra_streak + 1 if (accepted is False or instant_false) else 0
+            if self._max_infra and self._infra_streak >= self._max_infra:
+                # The whole streak was infrastructure, not controller results.
+                for r in results[-self._infra_streak:]:
+                    r.update(invalid=True, invalid_reason=r.get('invalid_reason') or 'nav2 did not accept goals')
+                reason = (f'nav2 did not accept {self._infra_streak} goals in a row; '
+                          'rest of the run not attempted')
+                self.get_logger().error(f'[nav] {reason}')
+                results.extend(_invalid_run(j, self._seeds[j], self._goals[j], reason)
+                               for j in range(i + 1, len(self._goals)))
+                break
             self.get_logger().info(
                 f"[nav] goal {i+1}/{len(self._goals)} "
                 f"{'OK' if success else 'FAIL'} t={run['elapsed_sec']}s "
@@ -986,6 +1158,16 @@ def main(args=None):
     probe.declare_parameter('out_dir', '')
     probe.declare_parameter('out_html', '')
     probe.declare_parameter('charts', True)
+    probe.declare_parameter('passport', False)
+    probe.declare_parameter('passport_params', '')
+    probe.declare_parameter('passport_world', '')
+    probe.declare_parameter('passport_seed', -1)
+    probe.declare_parameter('passport_launch', '')
+    _PASSPORT.update(enabled=probe.get_parameter('passport').value,
+                     params=probe.get_parameter('passport_params').value,
+                     world=probe.get_parameter('passport_world').value,
+                     seed=probe.get_parameter('passport_seed').value,
+                     launch=probe.get_parameter('passport_launch').value)
     mode = probe.get_parameter('mode').value
     inputs = probe.get_parameter('inputs').value
     report_out_dir = probe.get_parameter('out_dir').value

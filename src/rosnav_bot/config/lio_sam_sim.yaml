@@ -38,12 +38,12 @@
     lidarMaxRange: 1000.0                        # default: 1000.0, maximum lidar range to be used
 
     # IMU Settings
-    # Derived from the gz imu sensor in urdf/imu.xacro: gaussian per-sample stddev at 100 Hz, no bias model.
-    # LIO-SAM wants continuous-time densities: sigma_c = sigma_d * sqrt(dt) (dt=0.01 s -> x0.1).
-    #   gyro 0.0002 rad/s -> 2.0e-5 ; accel 0.017 m/s^2 -> 1.7e-3. (Old values were Velodyne-IMU defaults, gyro ~78x too noisy.)
+    # Derived from the gz imu sensor in urdf/imu.xacro: gaussian per-sample stddev at 200 Hz.
+    # LIO-SAM wants continuous-time densities: sigma_c = sigma_d * sqrt(dt) (dt=0.005 s -> x0.0707).
+    #   gyro 1.7e-4 rad/s -> 1.2e-5 ; accel 2e-3 m/s^2 -> 1.41e-4. (Old values were Velodyne-IMU defaults, gyro ~78x too noisy.)
     # Bias random walk: sim has none, so a small nonzero value (GTSAM needs a valid prior) = 1e-3 x white noise.
-    imuAccNoise: 1.7e-03
-    imuGyrNoise: 2.0e-05
+    imuAccNoise: 1.41e-04
+    imuGyrNoise: 1.2e-05
     imuAccBiasN: 1.0e-06
     imuGyrBiasN: 1.0e-07
 

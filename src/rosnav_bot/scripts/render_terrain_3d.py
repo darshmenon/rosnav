@@ -21,7 +21,15 @@ from mpl_toolkits.mplot3d import Axes3D  # noqa: E402,F401
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 from matplotlib.colors import LightSource  # noqa: E402
-from PIL import Image  # noqa: E402
+from matplotlib.ticker import MaxNLocator  # noqa: E402
+from PIL import Image, ImageChops  # noqa: E402
+
+
+def trim(path, margin=20):
+    """Cut the white border matplotlib leaves around a 3D axes (bbox_inches='tight' clips the z label)."""
+    im = Image.open(path).convert('RGB')
+    l, t, r, b = ImageChops.difference(im, Image.new('RGB', im.size, 'white')).getbbox()
+    im.crop((max(l - margin, 0), max(t - margin, 0), min(r + margin, im.width), min(b + margin, im.height))).save(path)
 
 
 def main():
@@ -58,8 +66,10 @@ def main():
     ax.set_box_aspect((1, 1, 0.35 * sz / max(a.crop, 1e-6) * 3))
     ax.view_init(elev=a.elev, azim=a.azim)
     ax.set_xlabel('x (m)'); ax.set_ylabel('y (m)'); ax.set_zlabel('height (m)')
+    ax.zaxis.set_major_locator(MaxNLocator(2))  # flat terrain squashes the z axis: more ticks overlap
     ax.set_title(f'{a.model.split("/")[-2]}: heightmap {sx:.0f} m, relief {sz:.1f} m (drawn {2 * a.crop:.0f} m square)')
     fig.tight_layout(); fig.savefig(a.out)
+    trim(a.out)
     print('wrote', a.out)
 
 

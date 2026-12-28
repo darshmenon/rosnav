@@ -262,6 +262,37 @@ def strip_inert_filters(params_path: str, enabled) -> str:
     return out_path
 
 
+def apply_camera_scan_mode(params_path: str, range_max: float = 6.0) -> str:
+    """Nav2 params for scan_source:=camera (90 deg FOV, no 360 deg lidar). Returns the new params path.
+
+    Local costmap rolling window grows to 8 m so the robot remembers what it saw while turning; the
+    obstacle layer's `scan` source raytraces no farther than 3 m, so a narrow view cannot clear far cells
+    it never saw. The global costmap is left alone.
+    """
+    import yaml
+    with open(params_path) as f:
+        data = yaml.safe_load(f)
+    changed = []
+    lc = data.get('local_costmap', {}).get('local_costmap', {}).get('ros__parameters', {})
+    if lc.get('rolling_window'):
+        lc['width'] = max(int(lc.get('width', 5)), 8)
+        lc['height'] = max(int(lc.get('height', 5)), 8)
+        changed.append('local window 8 m')
+    for cm in ('local_costmap', 'global_costmap'):
+        src = (data.get(cm, {}).get(cm, {}).get('ros__parameters', {}).get('obstacle_layer', {}) or {}).get('scan')
+        if isinstance(src, dict):
+            src['raytrace_max_range'] = min(float(src.get('raytrace_max_range', 3.0)), 3.0)
+            src['obstacle_max_range'] = min(float(src.get('obstacle_max_range', 2.5)), float(range_max))
+            changed.append(f'{cm} scan raytrace <= 3 m')
+    if not changed:
+        return params_path
+    out_path = params_path.replace('.yaml', '_camscan.yaml')
+    with open(out_path, 'w') as f:
+        yaml.safe_dump(data, f)
+    print(f'[nav2_params] scan_source:=camera -> {", ".join(changed)} ({out_path})')
+    return out_path
+
+
 def odom_scan_cloud_patch(data: dict, cloud_topic: str = '/scan_odom_cloud',
                           sensor_frame: str = 'base_link') -> bool:
     """In-place: point the LOCAL costmap's obstacle layer at a PointCloud2 already in the odom frame.
@@ -589,11 +620,57 @@ def spawn_global_cam_node(gazebo_world_name, spawn_x, spawn_y, spawn_z=0.0, spaw
     )
 
 
+RENDER_METAL, RENDER_ROUGH = 0.25, 0.55
+
+
+def apply_render_quality(world, mode='off'):
+    """Visual-only upgrade of a parsed SDF <world> (ElementTree), in place. mode 'off' does nothing.
+
+    'high': a <scene> with ambient light, a sky colour and shadows (only if the world has none), shadows on every
+    directional light plus one soft fill light, and PBR metalness/roughness on every visual material that already has a
+    colour (the robot, the ground, the walls). Only <visual>, <light> and <scene> elements are added or edited: collision,
+    inertial, joints, poses, physics and plugins are never touched (tests/test_render_quality.py compares them byte for byte).
+    Render engine ogre2 is already what the worlds ask for. Costs: docs/RENDER_QUALITY.md. Camera images change (light, PBR),
+    so camera-based benchmarks are not comparable across the flag; lidar and ground truth are unaffected.
+    """
+    if mode in ('', 'off', None):
+        return world
+    if mode != 'high':
+        raise ValueError(f"render_quality must be 'off' or 'high', got {mode!r}")
+    if world.find('scene') is None:
+        scene = ET.SubElement(world, 'scene')
+        ET.SubElement(scene, 'ambient').text = '0.45 0.45 0.45 1'
+        ET.SubElement(scene, 'background').text = '0.62 0.74 0.88 1'
+        ET.SubElement(scene, 'shadows').text = 'true'
+    have_directional = False
+    for light in world.findall('light'):
+        if light.get('type') == 'directional':
+            have_directional = True
+            cs = light.find('cast_shadows')
+            if cs is None:
+                cs = ET.SubElement(light, 'cast_shadows')
+            cs.text = 'true'
+    if have_directional and world.find("light[@name='render_fill']") is None:
+        fill = ET.SubElement(world, 'light', {'name': 'render_fill', 'type': 'directional'})
+        ET.SubElement(fill, 'cast_shadows').text = 'false'
+        ET.SubElement(fill, 'direction').text = '0.4 -0.3 -0.6'
+        ET.SubElement(fill, 'diffuse').text = '0.35 0.35 0.4 1'
+        ET.SubElement(fill, 'specular').text = '0 0 0 1'
+    for visual in world.iter('visual'):
+        mat = visual.find('material')
+        if mat is None or mat.find('pbr') is not None or mat.find('diffuse') is None:
+            continue
+        metal = ET.SubElement(ET.SubElement(mat, 'pbr'), 'metal')
+        ET.SubElement(metal, 'metalness').text = str(RENDER_METAL)
+        ET.SubElement(metal, 'roughness').text = str(RENDER_ROUGH)
+    return world
+
+
 def baked_robot_world(world_path: str, pkg_share: str, robot_name: str, x, y, z, yaw,
                       *, urdf_path: str, namespace='', lidar_type='2d',
                       lidar3d_height='0.25', lidar3d_vfov_deg='10',
                       enable_camera='false', enable_rgbd='false',
-                      global_cam: bool = False) -> str:
+                      global_cam: bool = False, render_quality: str = 'off') -> str:
     """Return a temp world path with the robot model inserted before startup."""
     runtime_dir = tempfile.mkdtemp(prefix='rosnav_baked_world_')
     world_src = os.path.expanduser(world_path)
@@ -624,6 +701,8 @@ def baked_robot_world(world_path: str, pkg_share: str, robot_name: str, x, y, z,
 
     if global_cam:
         world.append(global_cam_sdf_model(x, y, z, yaw, pkg_share=pkg_share))
+
+    apply_render_quality(world, render_quality)         # visuals only; 'off' (default) changes nothing
 
     # Some world files rely on relative model paths; keep the generated file
     # near a copy of the original as a conservative fallback for those paths.
@@ -679,7 +758,8 @@ def laser_filter_node(pkg_share: str, namespace: str = '', *,
 def scan_quality_gate_node(namespace: str = '', *,
                            mode: str = 'gate',
                            scan_in: str = 'scan_pre',
-                           scan_out: str = 'scan'):
+                           scan_out: str = 'scan',
+                           inf_is_free: bool = False):
     """Drop malformed LaserScans so SLAM / Nav2 never see them.
 
     Typical chain: scan_raw → laser_filters → scan_pre → gate → scan.
@@ -694,6 +774,8 @@ def scan_quality_gate_node(namespace: str = '', *,
         # and exploration deadlocked (hospital corridor end 51% NaN, cafe spawn). Out-of-range beams are
         # valid "free" information, so only reject near-empty scans (min_valid_beams / min_valid_ratio).
         'max_nan_ratio': 0.97,
+        # scan_source:=camera: a 90 deg view across an open room is ~100% +inf and still a good scan
+        'inf_is_free': bool(inf_is_free),
     }
     if namespace:
         # TF frame ids aren't topics — node namespacing doesn't prefix them,
@@ -744,8 +826,15 @@ def localization_filter_node(pkg_share: str, namespace: str = '', filter_type: s
     )
 
 
-def gz_bridge_yaml(lidar_type: str = '2d', enable_rgbd: bool = False) -> str:
-    """Pick the ros_gz_bridge config for 2D/3D lidar × RGB/RGB-D."""
+def gz_bridge_yaml(lidar_type: str = '2d', enable_rgbd: bool = False,
+                   enable_imu: bool = True) -> str:
+    """Pick the ros_gz_bridge config for 2D/3D lidar × RGB/RGB-D.
+
+    Every variant already bridges /imu (imu.xacro is always in the URDF), so
+    enable_imu=True (default, needed by VIO such as slam_algo:=openvins) is
+    satisfied by all of them; enable_imu=False is accepted for symmetry and
+    returns the same file. Use bridge_has_topic() to verify a config.
+    """
     is_3d = lidar_type == '3d'
     if is_3d and enable_rgbd:
         return 'gz_bridge_3d_rgbd.yaml'
@@ -754,6 +843,17 @@ def gz_bridge_yaml(lidar_type: str = '2d', enable_rgbd: bool = False) -> str:
     if enable_rgbd:
         return 'gz_bridge_rgbd.yaml'
     return 'gz_bridge.yaml'
+
+
+def bridge_has_topic(yaml_name: str, topic: str, config_dir: str = '') -> bool:
+    """True if the ros_gz_bridge yaml lists `topic` as a ros_topic_name."""
+    import re
+    config_dir = config_dir or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'config')
+    try:
+        text = open(os.path.join(config_dir, yaml_name)).read()
+    except OSError:
+        return False
+    return re.search(r'^- ros_topic_name:\s*"?%s"?\s*$' % re.escape(topic), text, re.M) is not None
 
 
 def cloud_filter_node(namespace: str = '', *, voxel_size=0.10, min_range=0.3, max_range=30.0,
@@ -775,59 +875,6 @@ def cloud_filter_node(namespace: str = '', *, voxel_size=0.10, min_range=0.3, ma
             'z_min': float(z_min), 'z_max': float(z_max), 'ground_z': float(ground_z), 'min_pts': int(min_pts),
         }],
         remappings=[('cloud_in', f'{prefix}/points'), ('cloud_out', f'{prefix}/points_filtered')],
-    )
-
-
-def gz_camera_follow(entity: str, period: float = 4.0):
-    """Point the Gazebo GUI camera at `entity`. The track topic resets on every launch."""
-    payload = (
-        'track_mode: FOLLOW, '
-        f'follow_target: {{name: "{entity}"}}, '
-        'follow_offset: {x: -4, z: 2.5}, follow_pgain: 0.5, track_pgain: 0.5'
-    )
-    return TimerAction(period=period, actions=[ExecuteProcess(
-        cmd=['gz', 'topic', '-t', '/gui/track', '-m', 'gz.msgs.CameraTrack', '-p', payload],
-        output='screen')])
-
-
-def twist_chain_node(executable: str, name: str, cmd_in: str, cmd_out: str):
-    """cmd_vel filter (adas_acc.py / lane_keeping.py). Topics are absolute so a namespaced node is not required."""
-    return Node(
-        package='rosnav_bot', executable=executable, name=name, output='screen',
-        parameters=[{'use_sim_time': True}],
-        remappings=[('cmd_vel_in', cmd_in), ('cmd_vel_out', cmd_out)],
-    )
-
-
-def cbf_node(namespace: str, neighbors):
-    """Per-robot CBF between the velocity smoother (cmd_vel_pre_cbf) and /<ns>/cmd_vel."""
-    return Node(
-        package='rosnav_bot', executable='cbf_safety_filter.py', name='cbf_safety_filter',
-        namespace=namespace, output='screen',
-        parameters=[{
-            'use_sim_time': True,
-            'self_ns': namespace,
-            'neighbors': list(neighbors),
-        }],
-        remappings=[
-            ('cmd_vel_in', 'cmd_vel_pre_cbf'),
-            ('cmd_vel_out', 'cmd_vel'),
-            ('tf', '/tf'),
-            ('tf_static', '/tf_static'),
-        ],
-    )
-
-
-def door_zone_node(robots, zones_json: str):
-    return Node(
-        package='rosnav_bot', executable='door_zone_manager.py', name='door_zone_manager',
-        output='screen',
-        parameters=[{
-            'use_sim_time': True,
-            'robots': list(robots),
-            'zones_json': zones_json,
-        }],
-        remappings=[('tf', '/tf'), ('tf_static', '/tf_static')],
     )
 
 
@@ -1420,6 +1467,50 @@ _RTAB_FEATURES = {'surf': 0, 'sift': 1, 'orb': 2, 'fast_freak': 3, 'fast_brief':
                   'gftt_freak': 5, 'gftt_brief': 6, 'gftt_orb': 7, 'superpoint': 8}
 
 
+def resolve_vslam_variant(arg, scan_source='lidar'):
+    """'auto' (default) -> 'S' with the depth-camera scan, else 'H'. Any explicit letter is kept.
+
+    Measured 2026-12-25 (cafe, scan_source:=camera, 3 valid runs each, real truth map): S wall F1 34.2 vs 22.3,
+    false-free walls 4.2 vs 23.9 %, map->odom jumps 1 vs 5 per run, so S is the camera default.
+    """
+    v = (arg or 'auto').strip()
+    if v.lower() == 'auto':
+        return 'S' if scan_source == 'camera' else 'H'
+    return v
+
+
+def parse_rtab_extra_params(text):
+    """Parse 'Key=Value;Key2=Value2' into an ordered dict of strings (last duplicate wins).
+
+    Empty/blank text -> {}. Malformed entries raise ValueError. Stray empty
+    segments (trailing ';') are ignored.
+    """
+    out = {}
+    if not text or not text.strip():
+        return out
+    for raw in text.split(';'):
+        entry = raw.strip()
+        if not entry:
+            continue
+        key, sep, val = entry.partition('=')
+        key, val = key.strip(), val.strip()
+        if not sep or not key or not val:
+            raise ValueError(f"RTAB_EXTRA_PARAMS entry {entry!r} is malformed; expected Key=Value "
+                             f"(e.g. 'Vis/MinInliers=30;Rtabmap/LoopThr=0.15')")
+        out.pop(key, None)  # duplicate: last wins, and it moves to the end
+        out[key] = val
+    return out
+
+
+def apply_rtab_extra_params(params, text):
+    """Override params in place from RTAB_EXTRA_PARAMS-style text; returns the applied dict."""
+    extra = parse_rtab_extra_params(text)
+    for k, v in extra.items():
+        print(f'[rtabmap_vslam_node] RTAB_EXTRA_PARAMS override {k}: {params.get(k, "<unset>")!r} -> {v!r}')
+        params[k] = v
+    return extra
+
+
 def rtabmap_vslam_node(*, namespace='', localization=False, database_path='',
                        wait_for_transform=0.2, octomap=False, publish_tf=True,
                        variant='A', features='default'):
@@ -1472,6 +1563,12 @@ def rtabmap_vslam_node(*, namespace='', localization=False, database_path='',
         'publish_tf': bool(publish_tf),
         # map->odom publish period (s). 0.05 = 20 Hz default; RTAB_TF_DELAY env lets benchmarks test a slower rate
         'tf_delay': float(os.environ.get('RTAB_TF_DELAY', '0.05')),
+        # Odometry comes from TF (EKF of wheel odom + IMU), so RTAB-Map has no covariance for it and assumes
+        # variance 0.001 (std 3 cm). Wheel slip is bigger than that, and the graph check (RGBD/OptimizeMaxError=3 std)
+        # then rejects loop closures that are only ~10 cm off (seen: ratio 3.09, 14 rejections in one run).
+        # RTAB_ODOM_VAR env overrides it for A/B runs; the default is the RTAB-Map default until a run shows better.
+        'odom_tf_linear_variance': float(os.environ.get('RTAB_ODOM_VAR', '0.001')),
+        'odom_tf_angular_variance': float(os.environ.get('RTAB_ODOM_VAR', '0.001')),
         'Mem/IncrementalMemory': 'false' if localization else 'true',
         'Mem/InitWMWithAllNodes': 'true' if localization else 'false',
     }
@@ -1493,7 +1590,7 @@ def rtabmap_vslam_node(*, namespace='', localization=False, database_path='',
     # the default normals segmentation reads far floor as obstacle; depth noise grows with range)
     #   E  B + denoise (speckle/cluster filters) + shorter range, keep normals segmentation
     #   F  E + rtabmap_demos height-filter recipe (no normals segmentation)
-    if variant in ('E', 'F', 'H'):
+    if variant in ('E', 'F', 'H', 'S'):
         params.update({
             'Reg/Force3DoF': 'true',
             'Optimizer/Slam2D': 'true',
@@ -1505,17 +1602,35 @@ def rtabmap_vslam_node(*, namespace='', localization=False, database_path='',
             'Grid/NoiseFilteringMinNeighbors': '4',
             'Grid/MinClusterSize': '20',
         })
-    if variant in ('F', 'H'):
+    if variant in ('F', 'H', 'S'):
         params.update({
             'Grid/NormalsSegmentation': 'false',
             'Grid/MaxGroundHeight': '0.08',
             'Grid/MaxObstacleHeight': '1.0',
         })
-    if variant == 'H':   # F with longer range + looser cluster filter (F mapped only half the cafe)
+    if variant in ('H', 'S'):   # F with longer range + looser cluster filter (F mapped only half the cafe)
         params.update({
             'Grid/RangeMax': '6.0',
             'Grid/NoiseFilteringMinNeighbors': '3',
             'Grid/MinClusterSize': '10',
+        })
+    if variant == 'S':
+        # H's visual registration and filters, but the OCCUPANCY GRID comes from /scan instead of the depth cloud.
+        # With scan_source:=camera that scan is scripts/depth_to_scan.py (floor-aware, nearest obstacle per bearing),
+        # which avoids the depth-grid streaks along walls. No ICP: a 90 deg scan is too short to register with.
+        params.update({
+            'subscribe_scan': True,
+            'qos_scan': 2,                       # scan_quality_gate publishes /scan BEST_EFFORT
+            'approx_sync_max_interval': 0.1,
+            'topic_queue_size': 30,
+            'sync_queue_size': 30,
+            'Grid/Sensor': '0',
+            'Grid/RangeMax': '6.0',
+            # A false loop closure (distant look-alike cafe nodes) used to shift map->odom by ~4.5 m. With wheel odom
+            # this good, any closure that moves the map >1 m is wrong. Clean 5 min cafe runs: default 10 and 12 map jumps,
+            # with these two 0 and 0 (similar goal counts).
+            'RGBD/MaxLoopClosureDistance': '1.0',
+            'Optimizer/Robust': 'true',
         })
     if variant == 'C':
         params.update({
@@ -1544,6 +1659,7 @@ def rtabmap_vslam_node(*, namespace='', localization=False, database_path='',
           f'Grid/Sensor={params["Grid/Sensor"]} Force3DoF={params.get("Reg/Force3DoF", "false")}')
     if database_path:
         params['database_path'] = database_path
+    apply_rtab_extra_params(params, os.environ.get('RTAB_EXTRA_PARAMS', ''))
 
     remappings = [
         ('odom', f'{prefix}/odom' if ns else '/odom'),
@@ -1645,8 +1761,6 @@ def fleet_rviz_config(names, base_path, view_scale=38.0, map_display='cloud', ma
     import yaml
     if map_display not in ('cloud', 'map'):
         raise ValueError(f"map_display must be 'cloud' or 'map', got {map_display!r}")
-    import copy
-    import yaml
     with open(base_path) as f:
         cfg = yaml.safe_load(f)
     disp = cfg['Visualization Manager']['Displays']

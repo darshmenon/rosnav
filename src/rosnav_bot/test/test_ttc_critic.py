@@ -58,6 +58,40 @@ def test_ttc_cost_matches_exact_clearance_at_contact():
     assert gaps[0, -1] <= exact + 0.05 and gaps[0, -1] >= exact - 0.3     # circles over-cover the rectangle a little
 
 
+def _batch(*speeds):
+    """Rollouts from the origin for each (v, w) pair, as one (N, T, 3) batch."""
+    return np.concatenate([straight(v=v, w=w) for v, w in speeds])
+
+
+def test_start_inside_gap_still_has_a_gradient():
+    mover = [(0.9, 0.0, 0.0, 0.0)]                  # already within SAFE_GAP of the front at step 0
+    assert tc._gaps(straight(v=0.0), mover)[0, 0] < tc.SAFE_GAP
+    c = tc.ttc_cost(_batch((0.3, 0.0), (0.05, 0.0), (0.0, 1.0), (0.0, -1.0)), mover)
+    assert np.unique(c).size > 1
+    assert c[1] < c[0]                              # slowing down beats driving into the mover
+
+
+def test_deeper_penetration_costs_at_least_as_much():
+    tr = straight(v=0.0)
+    costs = [tc.ttc_cost(tr, [(x, 0.0, 0.0, 0.0)])[0] for x in (1.2, 1.0, 0.9, 0.8, 0.7)]
+    assert all(b >= a for a, b in zip(costs, costs[1:])) and costs[-1] > costs[0]
+
+
+def test_gaps_is_computed_once_per_call(monkeypatch):
+    calls = []
+    real = tc._gaps
+    monkeypatch.setattr(tc, '_gaps', lambda *a, **k: calls.append(1) or real(*a, **k))
+    tc.ttc_cost(straight(), [(1.5, 0.0, -0.4, 0.0)])
+    assert len(calls) == 1
+
+
+def test_cost_is_finite_nonnegative_and_zero_without_violation():
+    tr = _batch((0.3, 0.0), (0.1, 0.5), (0.0, 0.0))
+    c = tc.ttc_cost(tr, [(1.5, 0.3, -0.4, 0.0)])
+    assert np.isfinite(c).all() and (c >= 0).all()
+    assert tc.ttc_cost(tr, [(1.5, 6.0, -0.4, 0.0)]).tolist() == [0.0, 0.0, 0.0]
+
+
 def test_shadow_points_match_the_predictor_rule():
     assert tc.shadow_points((1, 2, 0.02, 0.0)) == [(1, 2)]
     pts = tc.shadow_points((1, 2, 0.4, 0.0))
@@ -108,3 +142,13 @@ def test_verdict2_uses_better_baseline():
         return [dict(label=l, valid=True, moving_contacts=int(i < c), reached=True, time_s=t) for i in range(20)]
     ref, a = tc.verdict2(rows('none', 9) + rows('stop', 3) + rows('vo', 1) + rows('ttcx1.0', 1, 33) + rows('shadowx1.0', 2))
     assert ref == 'vo' and a['ttcx1.0']['verdict'] == 'pass' and a['shadowx1.0']['verdict'].startswith('does not')
+
+
+def test_shadow_cost_uses_lateral_foot_offset(monkeypatch):
+    monkeypatch.setattr(tc, 'FOOT_CIRCLES', ((0.0, 0.5),))
+    tr = straight()
+    # mover sits 0.5 m to the left of the path: only the lateral foot circle touches it
+    assert tc.shadow_cost(tr, [(0.5, 0.5, 0.0, 0.0)])[0] > 0
+    # the same mover on the centreline is 0.5 m from the offset circle: outside radius + FOOT_R
+    assert tc.shadow_cost(tr, [(0.5, 0.0, 0.0, 0.0)], radius=0.1)[0] == 0
+    assert tc.shadow_cost(tr, [(0.5, -0.5, 0.0, 0.0)], radius=0.1)[0] == 0

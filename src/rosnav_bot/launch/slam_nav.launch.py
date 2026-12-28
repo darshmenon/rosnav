@@ -324,6 +324,19 @@ def _build_runtime_actions(context, pkg_share: str):
     # gs_keepout_mask's filter overlay. See concepts.md §31.
     map_yaml = os.path.expanduser(map_override) if map_override else _resolve_map_yaml(world_name, pkg_share)
 
+    # scan_source:=camera -> /scan_raw comes from the depth camera (scripts/depth_to_scan.py), not the lidar
+    scan_source = LaunchConfiguration('scan_source').perform(context).strip().lower()
+    if scan_source not in ('lidar', 'camera'):
+        print(f'[slam_nav] scan_source={scan_source!r} not recognized — using lidar')
+        scan_source = 'lidar'
+    if scan_source == 'camera' and lidar_type == '3d':
+        print('[slam_nav] scan_source=camera ignored with lidar_type:=3d — using lidar')
+        scan_source = 'lidar'
+    # enable_contacts:=true -> contact sensor on the chassis (urdf/contact.xacro) + /contacts bridge.
+    # Same mechanism as ROSNAV_GPS: the xacro reads the env var, set here before the URDF is expanded.
+    if _common.truthy(LaunchConfiguration('enable_contacts').perform(context)):
+        os.environ['ROSNAV_CONTACTS'] = '1'
+        print('[slam_nav] enable_contacts:=true -> chassis contact sensor, /contacts bridged')
     enable_camera_arg = LaunchConfiguration('enable_camera').perform(context).strip().lower()
     enable_rgbd_arg = LaunchConfiguration('enable_rgbd').perform(context).strip().lower()
     enable_yolo_arg = LaunchConfiguration('enable_yolo').perform(context).strip().lower()
@@ -338,12 +351,17 @@ def _build_runtime_actions(context, pkg_share: str):
     # depth-aware costmaps without switching SLAM; terrain_live_camera:=true needs
     # the same depth stream for camera_terrain_speed_mask.py (see concepts.md §37).
     enable_rgbd = 'true' if (
-        slam_algo in ('vslam', 'multisensor', 'orbslam3') or _common.truthy(enable_rgbd_arg)
-        or terrain_live_camera
+        slam_algo in ('vslam', 'multisensor', 'orbslam3', 'openvins') or _common.truthy(enable_rgbd_arg)
+        or terrain_live_camera or scan_source == 'camera'
+        or _common.truthy(LaunchConfiguration('click_goal').perform(context))   # click_to_goal reads the depth image
         # visual_reloc:=true runs RTAB-Map localization next to AMCL — needs the depth camera
         or _common.truthy(LaunchConfiguration('visual_reloc').perform(context))) else 'false'
     enable_camera = 'true' if (
         _common.truthy(enable_camera_arg) or _common.truthy(enable_yolo_arg)
+        or _common.truthy(LaunchConfiguration('feature_viz').perform(context))
+        or _common.truthy(LaunchConfiguration('trackability').perform(context))
+        or _common.truthy(LaunchConfiguration('visual_health').perform(context))   # visual_health_map reads the camera image
+        or _common.truthy(LaunchConfiguration('click_goal').perform(context))
         or slam_algo in ('3d', 'multisensor') or enable_rgbd == 'true') else 'false'
     urdf_filename = _common.urdf_filename_for(drive_type, robot_model)
     rsp = _common.rsp_include(
@@ -375,6 +393,7 @@ def _build_runtime_actions(context, pkg_share: str):
             enable_camera=enable_camera,
             enable_rgbd=enable_rgbd,
             global_cam=global_cam,
+            render_quality=LaunchConfiguration('render_quality').perform(context).strip().lower() or 'off',
         )
     else:
         gazebo_runtime_world_path = world_path
@@ -415,18 +434,87 @@ def _build_runtime_actions(context, pkg_share: str):
         global_cam_actions.append(LogInfo(
             msg='[slam_nav] global_cam:=true → /global_cam/image (recording overview)'))
 
-    bridge_yaml = _common.gz_bridge_yaml(lidar_type, enable_rgbd == 'true')
+    bridge_yaml = _common.gz_bridge_yaml(lidar_type, enable_rgbd == 'true', enable_imu=True)
+    if slam_algo == 'openvins' and not (
+            enable_rgbd == 'true' and _common.bridge_has_topic(bridge_yaml, '/imu')):
+        raise RuntimeError(
+            f'[slam_nav] slam_algo=openvins needs the RGB camera and /imu bridged '
+            f'(enable_rgbd={enable_rgbd}, bridge={bridge_yaml} has /imu: '
+            f'{_common.bridge_has_topic(bridge_yaml, "/imu")}) — refusing to start a blind VIO bridge')
     bridge_cfg = os.path.join(pkg_share, 'config', bridge_yaml)
+    depth_scan = None
+    if scan_source == 'camera':
+        import tempfile
+        import yaml
+        # drop the lidar's /scan_raw so the camera is the only publisher on it
+        entries = [e for e in (yaml.safe_load(open(bridge_cfg)) or []) if e.get('ros_topic_name') != '/scan_raw']
+        bridge_cfg = os.path.join(tempfile.mkdtemp(prefix='rosnav_camscan_'), 'bridge.yaml')
+        with open(bridge_cfg, 'w') as f:
+            yaml.safe_dump(entries, f)
+        depth_scan = Node(package='rosnav_bot', executable='depth_to_scan.py', name='depth_to_scan',
+                          output='screen', parameters=[{'use_sim_time': True}])
+        print('[slam_nav] scan_source:=camera -> /scan_raw built from the depth image (lidar bridge entry dropped)')
     ros_gz_bridge = Node(
         package='ros_gz_bridge',
         executable='parameter_bridge',
         arguments=['--ros-args', '-p', f'config_file:={bridge_cfg}'],
     )
+    # feature_viz:=true -> ORB features + frame-to-frame tracks drawn on the camera image (/features_image);
+    # feature_video:=/path/out.mp4 also records it. Needs the camera, so it pulls enable_camera in.
+    feature_viz = None
+    if (_common.truthy(LaunchConfiguration('feature_viz').perform(context))
+            or _common.truthy(LaunchConfiguration('trackability').perform(context))):   # trackability reads its /track_quality
+        feature_viz = Node(package='rosnav_bot', executable='feature_track_viz.py', name='feature_track_viz',
+                           output='screen', parameters=[{
+                               'use_sim_time': True,
+                               'video_path': os.path.expanduser(LaunchConfiguration('feature_video').perform(context).strip())}])
+        print('[slam_nav] feature_viz:=true -> /features_image'
+              + (f' + video {LaunchConfiguration("feature_video").perform(context)}'
+                 if LaunchConfiguration('feature_video').perform(context).strip() else ''))
+    # trackability:=true -> /trackability grid (where the camera loses visual features) + /trackability_speed_limit
+    trackability = (Node(package='rosnav_bot', executable='trackability_map.py', name='trackability_map',
+                         output='screen', parameters=[{'use_sim_time': True}])
+                    if _common.truthy(LaunchConfiguration('trackability').perform(context)) else None)
+    # visual_health:=true -> tracking_lost_monitor + visual_health_map (writes /gs/speed_filter_mask).
+    # All numeric thresholds below are untuned.
+    visual_health = []
+    if _common.truthy(LaunchConfiguration('visual_health').perform(context)):
+        visual_health = [
+            LogInfo(msg='[slam_nav] visual_health:=true -> tracking_lost_monitor + visual_health_map '
+                        '(publishes /gs/speed_filter_mask; do not run with camera_terrain_speed_mask; thresholds untuned)'),
+            Node(package='rosnav_bot', executable='tracking_lost_monitor.py', name='tracking_lost_monitor',
+                 output='screen', parameters=[{
+                     'use_sim_time': True,
+                     'lost_topic': '/vslam/tracking_lost',
+                     'lost_after': 2.0,         # untuned
+                     'repeat_period': 5.0}]),   # untuned
+            Node(package='rosnav_bot', executable='visual_health_map.py', name='visual_health_map',
+                 output='screen', parameters=[{
+                     'use_sim_time': True,
+                     'image_topic': '/camera/image_raw',
+                     'lost_topic': '/vslam/tracking_lost',
+                     'mask_topic': '/gs/speed_filter_mask',
+                     'map_frame': 'map',
+                     'base_frame': 'base_link',
+                     'health_threshold': 0.7,   # untuned
+                     'min_speed': 0.5}]),       # untuned
+        ]
+    # click_goal:=true -> click a point in the camera image (rqt_image_view, "publish mouse click") = Nav2 goal there
+    click_goal = (Node(package='rosnav_bot', executable='click_to_goal.py', name='click_to_goal',
+                       output='screen', parameters=[{'use_sim_time': True}])
+                  if _common.truthy(LaunchConfiguration('click_goal').perform(context)) else None)
+    # map_jump_guard:=true -> /map_jump_count + /map_jump_size + a WARN whenever map->odom jumps (observer only)
+    map_jump_guard = (Node(package='rosnav_bot', executable='map_jump_guard.py', name='map_jump_guard',
+                           output='screen', parameters=[{'use_sim_time': True}])
+                      if _common.truthy(LaunchConfiguration('map_jump_guard').perform(context)) else None)
     # ROSNAV_GPS=1: GNSS sensor on the robot (urdf/gps.xacro) -> /gps/fix through a small extra bridge.
     gps_bridges = []
     if os.environ.get('ROSNAV_GPS') == '1':
         gps_bridges.append(Node(package='ros_gz_bridge', executable='parameter_bridge', name='ros_gz_bridge_gps',
                                 arguments=['--ros-args', '-p', f'config_file:={os.path.join(pkg_share, "config", "gz_bridge_gps.yaml")}']))
+    if os.environ.get('ROSNAV_CONTACTS') == '1':
+        gps_bridges.append(Node(package='ros_gz_bridge', executable='parameter_bridge', name='ros_gz_bridge_contacts',
+                                arguments=['--ros-args', '-p', f'config_file:={os.path.join(pkg_share, "config", "gz_bridge_contacts.yaml")}']))
     # BRIDGE_SPLIT=1 (experiment): the single-threaded bridge also carries camera images (~15 MB/s) and was seen
     # delivering /clock, /odom, /imu in bursts with multi-second gaps; put the images in a second bridge process.
     extra_bridges = []
@@ -461,7 +549,7 @@ def _build_runtime_actions(context, pkg_share: str):
     laser_filter = _common.laser_filter_node(
         pkg_share, filtered_out=('scan_pre' if scan_gate else 'scan'))
     scan_quality_gate = (
-        _common.scan_quality_gate_node() if scan_gate else None)
+        _common.scan_quality_gate_node(inf_is_free=(scan_source == 'camera')) if scan_gate else None)
     # Always on, not a toggle: the gz drive plugin's own TF is routed off
     # /tf (see gazebo_control*.xacro), so the localization filter node is the
     # only thing that can publish odom->base_link — without it nothing does.
@@ -511,6 +599,8 @@ def _build_runtime_actions(context, pkg_share: str):
             or LaunchConfiguration('dynobs_pipeline').perform(context).strip().lower() in ('cv', 'external')):
         _enabled_filters.add('dynobs_keepout_filter')
     _params_file = _common.strip_inert_filters(_params_file, _enabled_filters)
+    if scan_source == 'camera':
+        _params_file = _common.apply_camera_scan_mode(_params_file)
     lite = LaunchConfiguration('profile').perform(context).strip().lower() == 'lite'
     if lite:
         _params_file = _common.apply_lite_profile(_params_file)
@@ -539,6 +629,11 @@ def _build_runtime_actions(context, pkg_share: str):
     # (mapping vs localizing is the sidecar's own concern, via its
     # SaveAtlasToFile/LoadAtlasFromFile — see docker/orb_slam3/README.md).
     use_orbslam3 = (slam_algo == 'orbslam3')
+    # OpenVINS (docker/openvins/) is likewise a GPLv3 sidecar (MSCKF VIO on
+    # RGB + /imu). This starts openvins_pose_bridge.py (global pose -> map->odom
+    # TF) plus the generic orb_slam3_occupancy_bridge.py to build /map from
+    # that TF + the depth camera.
+    use_openvins = (slam_algo == 'openvins')
 
     # Loop-closure corrections (slam_toolbox/cartographer/RTAB-Map all jump
     # map->odom on a match) leave stale obstacle_layer marks at the
@@ -551,7 +646,7 @@ def _build_runtime_actions(context, pkg_share: str):
             name='costmap_ghost_clear',
             output='screen',
             parameters=[{'use_sim_time': True}],
-        ) if (use_slam or use_vslam_localize or use_orbslam3) else None
+        ) if (use_slam or use_vslam_localize or use_orbslam3 or use_openvins) else None
     )
 
     if use_slam and slam_algo == 'vslam':
@@ -561,7 +656,7 @@ def _build_runtime_actions(context, pkg_share: str):
                 localization=False,
                 database_path=rtabmap_db,
                 octomap=octomap,
-                variant=LaunchConfiguration('vslam_variant').perform(context),
+                variant=_common.resolve_vslam_variant(LaunchConfiguration('vslam_variant').perform(context), scan_source),
                 features=LaunchConfiguration('vslam_features').perform(context),
             )],
         )
@@ -679,6 +774,39 @@ def _build_runtime_actions(context, pkg_share: str):
                 )
             ],
         )
+    elif use_openvins:
+        slam_or_localization = TimerAction(
+            period=5.0,
+            actions=[
+                LogInfo(msg='[slam_nav] slam_algo=openvins: starting the pose bridge only — the '
+                            'OpenVINS tracker runs in a separate container you start yourself: '
+                            '`docker compose up openvins` (see docker/openvins/README.md). '
+                            'map->odom is published only once /ov_msckf/poseimu arrives '
+                            'with an acceptable covariance.'),
+                Node(
+                    package='rosnav_bot',
+                    executable='openvins_pose_bridge.py',
+                    name='openvins_pose_bridge',
+                    output='screen',
+                    parameters=[{
+                        'use_sim_time': True,
+                        'pose_topic': '/ov_msckf/poseimu',
+                        'map_frame': 'map', 'odom_frame': 'odom',
+                        'base_frame': 'base_link', 'imu_frame': 'imu_link',
+                        'stale_after_s': 0.5, 'max_hold_s': 5.0,
+                        'max_pos_var': 0.25, 'max_rot_var': 0.1,
+                        'jump_threshold_m': 1.0, 'jump_threshold_rad': 0.5,
+                    }],
+                ),
+                Node(
+                    package='rosnav_bot',
+                    executable='orb_slam3_occupancy_bridge.py',
+                    name='openvins_occupancy_bridge',
+                    output='screen',
+                    parameters=[{'use_sim_time': True}],
+                ),
+            ],
+        )
     elif use_orbslam3:
         # Not gated by use_slam (unlike every branch above/below) — the ORB-SLAM3
         # sidecar owns its own mapping-vs-localizing state (SaveAtlasToFile /
@@ -772,7 +900,7 @@ def _build_runtime_actions(context, pkg_share: str):
                     localization=True,
                     database_path=rtabmap_db,
                     octomap=octomap,
-                    variant=LaunchConfiguration('vslam_variant').perform(context),
+                    variant=_common.resolve_vslam_variant(LaunchConfiguration('vslam_variant').perform(context), scan_source),
                 features=LaunchConfiguration('vslam_features').perform(context),
                 ),
             ],
@@ -780,7 +908,7 @@ def _build_runtime_actions(context, pkg_share: str):
     else:
         slam_or_localization = LogInfo(msg=f'[slam_nav] SLAM disabled — loading map: {map_yaml}')
 
-    if use_slam or use_vslam_localize or use_orbslam3:
+    if use_slam or use_vslam_localize or use_orbslam3 or use_openvins:
         # Nav2 navigation only — /map (+ map→odom) comes from SLAM or VSLAM localize.
         # tf_relay:=true (experiment for the controller map->odom freeze): Nav2 listens to
         # /tf_nav,/tf_static_nav fed by one local relay node instead of /tf directly.
@@ -801,7 +929,7 @@ def _build_runtime_actions(context, pkg_share: str):
         # controller:=mpc — scripts/mpc_controller.py (true NLP MPC) drives /cmd_vel_nav from the
         # global /plan. controller_server still runs (DWB params) for FollowPath goal/progress
         # checking, but its velocity goes to an unused topic via this package's navigation launch.
-        use_mpc = controller in ('mpc', 'lqr')   # same node, solver:=<controller>
+        use_mpc = controller in ('mpc', 'lqr', 'ttc')   # same node, solver:=<controller>
         nav2_launch_file = (
             os.path.join(pkg_share, 'launch', 'nav2_navigation_global_tf.launch.py') if use_mpc else
             os.path.join(get_package_share_directory('nav2_bringup'), 'launch', 'navigation_launch.py'))
@@ -825,6 +953,29 @@ def _build_runtime_actions(context, pkg_share: str):
                     launch_arguments=nav2_launch_args.items(),
                 )
             ] + mpc_actions)],
+        )
+    elif controller == 'ttc':
+        # controller:=ttc on a prebuilt map (AMCL): bringup_launch.py has no hook to move controller_server's cmd_vel, so
+        # localization (map_server + AMCL) and navigation are started separately, as the SLAM branch does for mpc/lqr/ttc.
+        # NEVER RUN: first live use is the smoke trial of the second pilot (docs/COMMIT_SIDE_PROPOSAL.md).
+        nav2 = TimerAction(
+            period=8.0,
+            actions=[
+                LogInfo(msg='[slam_nav] controller:=ttc (AMCL): localization_launch + global-tf navigation + '
+                            'mpc_controller node (solver=ttc) on /cmd_vel_nav'),
+                IncludeLaunchDescription(
+                    PythonLaunchDescriptionSource(os.path.join(
+                        get_package_share_directory('nav2_bringup'), 'launch', 'localization_launch.py')),
+                    launch_arguments={'use_sim_time': 'true', 'map': map_yaml, 'params_file': _params_file}.items(),
+                ),
+                IncludeLaunchDescription(
+                    PythonLaunchDescriptionSource(os.path.join(pkg_share, 'launch', 'nav2_navigation_global_tf.launch.py')),
+                    launch_arguments={'use_sim_time': 'true', 'params_file': _params_file,
+                                      'controller_cmd_vel': 'cmd_vel_nav_dwb_unused'}.items(),
+                ),
+                Node(package='rosnav_bot', executable='mpc_controller.py', name='mpc_controller', output='screen',
+                     parameters=[{'use_sim_time': True, 'solver': 'ttc'}]),
+            ],
         )
     else:
         if controller in ('mpc', 'lqr'):
@@ -1041,6 +1192,8 @@ def _build_runtime_actions(context, pkg_share: str):
         rviz_config_name = 'lidar3d.rviz'  # coloured 3D cloud (/points) + octomap + pose-graph path
     elif slam_algo != '2d':
         rviz_config_name = 'vslam.rviz'
+        if any(_common.truthy(LaunchConfiguration(a).perform(context)) for a in ('trackability', 'feature_viz', 'click_goal')):
+            rviz_config_name = 'visual_nav.rviz'   # vslam.rviz + ORB tracking picture + trackability overlay
     elif use_slam:
         rviz_config_name = 'slam_explore.rviz'
     elif enable_camera == 'true' or enable_rgbd == 'true':
@@ -1132,7 +1285,7 @@ def _build_runtime_actions(context, pkg_share: str):
     # ── Frontier Explorer (SLAM mode only) ───────────────────────────────
     explorer_backend = _common.resolve_explorer(LaunchConfiguration('explorer').perform(context))
     actions = []
-    if (use_slam or use_orbslam3) and explore.perform(context).lower() in ('true', '1', 'yes'):
+    if (use_slam or use_orbslam3 or use_openvins) and explore.perform(context).lower() in ('true', '1', 'yes'):
         if explorer_backend == 'builtin':
             explore_nodes = _common.explorer_nodes(
                 'builtin', pkg_share, map_topic='/map',
@@ -1161,6 +1314,8 @@ def _build_runtime_actions(context, pkg_share: str):
                     'session_state_path': session_state_path,
                     'info_gain_mode': LaunchConfiguration('info_gain_mode'),
                     'info_gain_fov': LaunchConfiguration('info_gain_fov'),
+                    'goal_yaw_mode': LaunchConfiguration('goal_yaw_mode'),
+                    'track_blind_weight': LaunchConfiguration('track_blind_weight'),
                     'info_gain_max_depth': LaunchConfiguration('info_gain_max_depth'),
                     # rclpy can't type-infer an *empty* double-array
                     # override (raises InvalidParameterTypeException) — only
@@ -1346,7 +1501,7 @@ def _build_runtime_actions(context, pkg_share: str):
     else:
         gs_semantic_fusion = LogInfo(msg='[slam_nav] GS semantic fusion disabled (gs_semantic_npz not set).')
 
-    if slam_debug_enabled and (use_slam or use_vslam_localize or use_orbslam3):
+    if slam_debug_enabled and (use_slam or use_vslam_localize or use_orbslam3 or use_openvins):
         slam_debug_monitor = TimerAction(
             period=12.0,
             actions=[
@@ -1428,7 +1583,7 @@ def _build_runtime_actions(context, pkg_share: str):
     # RTAB-Map localization (pose only, no TF) vs AMCL; fusion node re-seeds
     # AMCL via /initialpose when it is lost. See concepts.md visual relocalization.
     visual_reloc = LaunchConfiguration('visual_reloc').perform(context).strip().lower() in ('true', '1')
-    if visual_reloc and not use_slam and not use_vslam_localize and not use_orbslam3:
+    if visual_reloc and not use_slam and not use_vslam_localize and not use_orbslam3 and not use_openvins:
         if not _common.package_available('rtabmap_slam'):
             print('[slam_nav] visual_reloc needs ros-humble-rtabmap-ros — disabled')
             visual_reloc = False
@@ -1509,7 +1664,8 @@ def _build_runtime_actions(context, pkg_share: str):
                         executable='dynamic_obstacle_predictor.py',
                         name='dynamic_obstacle_predictor',
                         output='screen',
-                        parameters=[{'use_sim_time': True}],
+                        parameters=[{'use_sim_time': True,
+                                     'commit_side': _common.truthy(LaunchConfiguration('dynobs_commit_side').perform(context))}],
                     )]),
                     Node(
                         package='nav2_map_server',
@@ -1565,7 +1721,9 @@ def _build_runtime_actions(context, pkg_share: str):
              parameters=[{'robots': [''], 'restart_manager': False, 'use_sim_time': True}]),
     ])
 
-    if use_orbslam3:
+    if use_openvins:
+        mode = 'OpenVINS+frontier' if actions else 'OpenVINS'
+    elif use_orbslam3:
         mode = 'ORB-SLAM3+frontier' if actions else 'ORB-SLAM3'
     elif use_slam:
         mode = 'SLAM+frontier' if actions else 'SLAM'
@@ -1594,6 +1752,12 @@ def _build_runtime_actions(context, pkg_share: str):
         *gps_bridges,
         *global_cam_actions,
         *([points_to_scan] if points_to_scan is not None else []),
+        *([depth_scan] if depth_scan is not None else []),
+        *([feature_viz] if feature_viz is not None else []),
+        *([trackability] if trackability is not None else []),
+        *visual_health,
+        *([click_goal] if click_goal is not None else []),
+        *([map_jump_guard] if map_jump_guard is not None else []),
         *([terrain_trav] if terrain_trav is not None else []),
         *([cloud_filter] if cloud_filter is not None else []),
         *twist_filters,
@@ -1654,12 +1818,61 @@ def generate_launch_description():
                         'Sim dynamic-spawn sensor registration bugs; "dynamic" keeps the '
                         'old ros_gz_sim create-from-/robot_description path.'),
         DeclareLaunchArgument(
+            name='enable_contacts', default_value='false',
+            description='Add a contact sensor on the chassis and bridge it as /contacts '
+                        '(ros_gz_interfaces/Contacts), for benchmark.py collision counting '
+                        '(contacts_topic:=/contacts). Off by default: the normal robot model '
+                        'and bridges are unchanged. Needs the world to load the contact system '
+                        'plugin (cafe.world does).'),
+        DeclareLaunchArgument(
+            name='render_quality', default_value='off',
+            description='"high": visual-only upgrade for stills and reels (shadows, sky, fill light, PBR materials; textured person '
+                        'as the crossing mover). Collision, inertia and physics are never changed. Baked spawn_mode only; changes '
+                        'camera images, not lidar. Off by default. See docs/RENDER_QUALITY.md; never run in Gazebo yet.'),
+        DeclareLaunchArgument(
             name='enable_camera', default_value='false',
             description='Include the RGB camera sensor (used by aruco_dock.py, '
                         'yolo_detector.py, and RTAB-Map loop closure). Off by default '
                         'to save render cost — set true when you need docking or YOLO '
                         'object detection. Automatically forced true when slam_algo:=3d '
                         'or slam_algo:=vslam|multisensor / enable_rgbd:=true (RGB-D replaces RGB).'),
+        DeclareLaunchArgument(
+            name='goal_yaw_mode', default_value='identity',
+            description='"identity" (default) or "best_view": send each exploration goal with the heading that looks at '
+                        'the most unknown space (camera robots; pair with info_gain_mode:=fov info_gain_fov:=1.57).'),
+        DeclareLaunchArgument(
+            name='track_blind_weight', default_value='0.0',
+            description='>0: penalise frontiers whose approach was visually blind, learned from /track_quality '
+                        '(needs feature_viz:=true). Score units, try 3-10. 0 = off.'),
+        DeclareLaunchArgument(
+            name='feature_viz', default_value='false',
+            description='Draw ORB features + frame-to-frame tracks + TRACKING OK/WEAK/LOST on the camera image '
+                        '(topic /features_image). Forces the camera.'),
+        DeclareLaunchArgument(
+            name='feature_video', default_value='',
+            description='feature_viz:=true only: also record /features_image to this mp4 path (ffmpeg).'),
+        DeclareLaunchArgument(
+            name='map_jump_guard', default_value='false',
+            description='Warn and publish /map_jump_count + /map_jump_size when map->odom jumps (loop-closure / '
+                        'relocalisation jump). Observer only; use it to drop stale map-frame targets.'),
+        DeclareLaunchArgument(
+            name='click_goal', default_value='false',
+            description='Click a point in the camera image -> Nav2 goal there. Open `ros2 run rqt_image_view rqt_image_view`, '
+                        'pick camera/image_raw, tick "publish mouse click" and left-click. Needs the RGB-D camera (forced on).'),
+        DeclareLaunchArgument(
+            name='visual_health', default_value='false',
+            description='Default off, thresholds untuned. Runs tracking_lost_monitor + visual_health_map (visual health '
+                        'speed mask on /gs/speed_filter_mask). Forces the camera. Shares /gs/speed_filter_mask with '
+                        'camera_terrain_speed_mask, so do not run both.'),
+        DeclareLaunchArgument(
+            name='trackability', default_value='false',
+            description='Learn where the camera loses visual features while driving and publish /trackability '
+                        '(RViz grid) + /trackability_speed_limit. Forces the camera. Not yet wired into a Nav2 filter.'),
+        DeclareLaunchArgument(
+            name='scan_source', default_value='lidar',
+            description='"lidar" (default) or "camera": build /scan from the depth camera (floor-aware, '
+                        'depth_to_scan.py) so Nav2 + SLAM run with no lidar data. Forces the RGB-D camera. '
+                        'Camera FOV is 90 deg, so expect more spin recoveries than with a 360 deg lidar.'),
         DeclareLaunchArgument(
             name='enable_rgbd', default_value='false',
             description='Use RGB-D camera (depth image + /camera/depth/points for '
@@ -1773,9 +1986,9 @@ def generate_launch_description():
                         'gftt_brief, gftt_freak, fast_brief, fast_freak, superpoint '
                         '(needs an RTAB-Map built with libtorch; the apt build is not).'),
         DeclareLaunchArgument(
-            name='vslam_variant', default_value='H',
+            name='vslam_variant', default_value='auto',
             description='slam_algo:=vslam tuning: A baseline RGB-D, B +planar constraint/faster '
-                        'updates, C +lidar grid & visual+ICP, E B+denoise/range 4, F E+height filter, H F with range 6 + looser filters (default: clean grid, full coverage). See scripts/benchmark_vslam_variants.sh'),
+                        'updates, C +lidar grid & visual+ICP, E B+denoise/range 4, F E+height filter, H F with range 6 + looser filters (lidar-mode default: clean grid, full coverage). S = H with the occupancy grid built from /scan (use with scan_source:=camera). See scripts/benchmark_vslam_variants.sh'),
         DeclareLaunchArgument(
             name='explore', default_value='false',
             description='Auto-start frontier explorer (only valid when slam:=true)'),
@@ -1916,6 +2129,7 @@ def generate_launch_description():
                         '(nav2_mppi_controller, sampling-based optimization/MPC), or "rpp" '
                         '(nav2_regulated_pure_pursuit_controller, carrot-chasing pursuit), or "mpc" '
                         '(scripts/mpc_controller.py, true NLP MPC; SLAM/VSLAM modes only), or "lqr" (same node, LQR tracker), '
+                        'or "ttc" (same node, time-to-collision sampling controller, also on a prebuilt map; never run), '
                         '"rotation_shim" (rotate-in-place then RPP) or "graceful" (smooth-curvature). '
                         'Humble only — ignored on Jazzy, which defaults to MPPI.'),
         DeclareLaunchArgument(
@@ -1986,7 +2200,10 @@ def generate_launch_description():
             name='slam_algo', default_value='2d',
             description='"2d" (slam_toolbox), "cartographer" (Cartographer 2D+IMU), '
                         '"3d" (RTAB-Map lidar), "vslam" (RTAB-Map RGB-D), '
-                        '"multisensor" (RTAB-Map RGB-D+lidar), "cslam" (Swarm-SLAM), or '
+                        '"multisensor" (RTAB-Map RGB-D+lidar), "cslam" (Swarm-SLAM), '
+                        '"openvins" (MSCKF visual-inertial odometry, needs RGB + /imu — starts only '
+                        'openvins_pose_bridge.py; the tracker is a separate GPLv3 container, '
+                        '`docker compose up openvins`, see docker/openvins/README.md), or '
                         '"orbslam3" (feature-based VSLAM — starts only this repo\'s '
                         'orb_slam3_occupancy_bridge.py; the ORB-SLAM3 tracker itself is a '
                         'separate container you start yourself, `docker compose up orb_slam3` '
@@ -2018,6 +2235,11 @@ def generate_launch_description():
             description='Number of patrolling dynamic_obstacle models to spawn '
                         '(see models/dynamic_obstacle) for testing Nav2 dynamic-obstacle '
                         'avoidance and obstacle_tracker.py'),
+        DeclareLaunchArgument(
+            'dynobs_commit_side', default_value='false',
+            description='With dynobs_pipeline:=cv: for a mover walking at the robot, pick a side and close the other '
+                        'side in the keepout mask (commit_side in dynamic_obstacle_predictor.py, '
+                        'docs/COMMIT_SIDE_PROPOSAL.md). Off by default; a hypothesis, not run in Gazebo.'),
         DeclareLaunchArgument(
             'dynobs_pipeline', default_value='none',
             description='none | cv | external. Run obstacle_tracker + the dynobs KeepoutFilter without '

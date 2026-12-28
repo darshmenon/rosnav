@@ -20,6 +20,10 @@ source "$(dirname "${BASH_SOURCE[0]}")/bench_load_guard.sh"; bench_load_guard
 export ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-204}; export GZ_PARTITION=${GZ_PARTITION:-nav$ROS_DOMAIN_ID}
 REPO=$(cd "$(dirname "$0")/../../.." && pwd); OUT=${OUT:-/tmp/nav_matrix_$WORLD}; mkdir -p "$OUT"
 set +u; source /opt/ros/humble/setup.bash; source "$REPO/install/setup.bash"; set -u
+# benchmark.py turns ground truth into the map frame with spawn_x/y/yaw, and its own defaults are the cafe
+# pose; a world with another spawn (hospital: 3.35 m off) made every trial invalid. Look the pose up per world.
+SPAWN=$(python3 "$REPO/src/rosnav_bot/scripts/world_spawn.py" "$WORLD") || { echo "no spawn for world $WORLD" >&2; exit 3; }
+read -r SPAWN_X SPAWN_Y SPAWN_YAW <<< "$SPAWN"
 GOALS=$OUT/goals.yaml
 printf 'waypoints:\n  - [1.5, 0.0, 0.0]\n  - [2.5, 0.0, 0.0]\n  - [2.0, -1.0, 0.0]\n' > "$GOALS"
 log(){ echo "[nav_matrix $(date +%T)] $*" | tee -a "$OUT/matrix.log"; }
@@ -41,7 +45,9 @@ for C in $COMBOS; do
       planner:=$P controller:=$K headless:=true rviz:=False ${EXTRA_LAUNCH:-} > "$OUT/$L.launch.log" 2>&1 < /dev/null &
   sleep 75
   timeout 300 ros2 run rosnav_bot benchmark.py --ros-args -p use_sim_time:=true -p mode:=nav -p label:=$L \
-      -p goals_file:=$GOALS -p out_dir:=$OUT > "$OUT/$L.bench.log" 2>&1
+      -p goals_file:=$GOALS -p out_dir:=$OUT \
+      -p spawn_x:=$SPAWN_X -p spawn_y:=$SPAWN_Y -p spawn_yaw:=$SPAWN_YAW \
+      -p spawn_check_m:=1.0 -p instant_success_s:=1.0 > "$OUT/$L.bench.log" 2>&1
   log "  done: $(grep -E 'goal [0-9]+/' "$OUT/$L.bench.log" | sed 's/.*\[nav\] //' | tr '\n' ';')"
   kill_domain
 done

@@ -1,0 +1,9 @@
+# Sample waypoint route (map frame). Read by waypoint_nav.py (default path)
+# and benchmark.py (-p goals_file:=...). Format: [x, y, yaw_degrees]
+# or a name from locations.yaml. Kept small and near spawn so it is safe in
+# cluttered worlds such as cafe; edit for your world.
+waypoints:
+  - [1.0, 0.0, 0.0]
+  - [1.0, 1.0, 90.0]
+  - [0.0, 1.0, 180.0]
+  - [0.0, 0.0, -90.0]

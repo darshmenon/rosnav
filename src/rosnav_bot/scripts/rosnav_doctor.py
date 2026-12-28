@@ -18,15 +18,25 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import logging
+
+log = logging.getLogger('rosnav_doctor')
 
 TF_STALE_S = 1.0       # a controller needs map->odom fresher than its transform_tolerance
 MIN_ODOM_HZ = 5.0
 MIN_SCAN_HZ = 3.0
+COSTMAP_STALE_S = 5.0      # costmap not republished for this long: obstacle layer / costmap node stalled
+MIN_CTRL_HZ = 10.0         # controller loop rate below this = control lag (controller_frequency is typically 20)
+MAX_CPU_LOAD = 0.9         # normalised load (loadavg1 / cores)
+MSG_STALE_S = 2.0          # newest message older than this while the topic still exists = stale, not slow
 
 
 def diagnose(robot: dict, map_growing: bool | None = None) -> list[tuple[str, str]]:
     """robot: {tf_map_odom_age, tf_odom_base_age (s or None = missing), nav2_active (bool|None),
-    odom_hz, scan_hz, slam (bool)}. Returns [(level, message)], level in OK|WARN|ERROR."""
+    odom_hz, scan_hz, slam (bool)}. Optional keys (absent/None = not measured, no finding):
+    costmap_age (s), cmd_vel_hz (float; only judged when robot['goal_active']), goal_active (bool),
+    controller_hz, cpu_load (normalised 0..1+), odom_msg_age / scan_msg_age (s since newest message),
+    nav_status ('failed'|'aborted'|'succeeded'|...). Returns [(level, message)], level in OK|WARN|ERROR."""
     out: list[tuple[str, str]] = []
     mo, ob = robot.get('tf_map_odom_age'), robot.get('tf_odom_base_age')
     odom, scan = robot.get('odom_hz', 0.0), robot.get('scan_hz', 0.0)
@@ -63,11 +73,48 @@ def diagnose(robot: dict, map_growing: bool | None = None) -> list[tuple[str, st
     elif act is None:
         out.append(('WARN', 'Nav2 lifecycle manager not reachable'))
 
+    lost, health = robot.get('vslam_lost'), robot.get('vslam_health')
+    if lost:
+        out.append(('ERROR', 'visual tracking LOST (/vslam/tracking_lost): the camera SLAM stopped updating map->odom; '
+                             'check lighting, texture and frame rate (python3 -m vslam_preflight explain --bag ...)'))
+    elif health is not None and health < 0.3:
+        out.append(('WARN', f'camera frames are poor for tracking (health {health:.2f}): blank, dark, blown-out or blurred view'))
+    _extra_checks(robot, odom, scan, out)
     if robot.get('slam') and map_growing is False:
         out.append(('WARN', '/map did not grow during the sample (fine if the robot is idle or exploration is done)'))
     if not out:
         out.append(('OK', 'healthy'))
+    log.debug('diagnose -> %s', out)
     return out
+
+
+def _extra_checks(robot: dict, odom: float, scan: float, out: list) -> None:
+    """Optional-key checks; each is skipped when its key is absent so old snapshots diagnose unchanged."""
+    ca = robot.get('costmap_age')
+    if ca is not None and ca > COSTMAP_STALE_S:
+        log.info('costmap age %.1fs > %.1fs', ca, COSTMAP_STALE_S)
+        out.append(('ERROR', f'costmap stale ({ca:.1f}s): costmap node or its obstacle source stalled'))
+    cv = robot.get('cmd_vel_hz')
+    if cv is not None and robot.get('goal_active') and cv < 0.1:
+        log.info('goal active but cmd_vel_hz=%.2f', cv)
+        out.append(('ERROR', 'no cmd_vel published while a goal is active: controller idle/failed'))
+    ch = robot.get('controller_hz')
+    if ch is not None and 0.1 <= ch < MIN_CTRL_HZ:
+        log.info('controller_hz=%.1f < %.1f', ch, MIN_CTRL_HZ)
+        out.append(('WARN', f'controller rate dropped to {ch:.1f} Hz: control loop missing its deadline'))
+    cpu = robot.get('cpu_load')
+    if cpu is not None and cpu > MAX_CPU_LOAD:
+        log.info('cpu_load=%.2f > %.2f', cpu, MAX_CPU_LOAD)
+        out.append(('WARN', f'high CPU load ({cpu:.2f} per core): host saturated, expect lag everywhere'))
+    # stale (nothing recent although the topic was seen) vs merely slow (low rate, handled above)
+    for name, hz, age in (('odom', odom, robot.get('odom_msg_age')), ('scan', scan, robot.get('scan_msg_age'))):
+        if age is not None and age > MSG_STALE_S and hz >= 0.1:
+            log.info('%s newest message %.1fs old, rate %.1f Hz', name, age, hz)
+            out.append(('ERROR', f'{name} messages stale ({age:.1f}s old): publisher stopped mid-run'))
+    ns = robot.get('nav_status')
+    if ns in ('failed', 'aborted'):
+        log.info('nav_status=%s', ns)
+        out.append(('ERROR', f'planner/BT failure: last navigation goal {ns}'))
 
 
 def worst(findings: list[tuple[str, str]]) -> str:
@@ -76,6 +123,14 @@ def worst(findings: list[tuple[str, str]]) -> str:
 
 
 # --------------------------------------------------------------------------- ROS part
+def _cpu_load() -> float | None:
+    try:
+        import os
+        return os.getloadavg()[0] / (os.cpu_count() or 1)
+    except (OSError, AttributeError):
+        return None
+
+
 def _collect(robots: list[str] | None, sample: float) -> tuple[dict, bool | None]:
     import rclpy
     import tf2_ros
@@ -112,6 +167,10 @@ def _collect(robots: list[str] | None, sample: float) -> tuple[dict, bool | None
         TFMessage, '/tf_static',
         lambda m: static_children.update(t.child_frame_id.lstrip('/') for t in m.transforms),
         QoSProfile(depth=100, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+    from std_msgs.msg import Bool, Float32
+    vs = {'lost': None, 'health': None}                          # optional: visual_health_map / tracking_lost_monitor
+    node.create_subscription(Bool, '/vslam/tracking_lost', lambda m: vs.update(lost=bool(m.data)), 10)
+    node.create_subscription(Float32, '/vslam/health', lambda m: vs.update(health=float(m.data)), 10)
     stamps = {r: {'odom': [], 'scan': []} for r in robots}      # wall-clock arrivals
     for r in robots:
         node.create_subscription(Odometry, f'/{r}/odom', lambda m, r=r: stamps[r]['odom'].append(time.monotonic()),
@@ -154,7 +213,8 @@ def _collect(robots: list[str] | None, sample: float) -> tuple[dict, bool | None
                   (None if fut is None else False))
         state[r] = {'tf_map_odom_age': age('map', f'{r}/odom'), 'tf_odom_base_age': age(f'{r}/odom', f'{r}/base_link'),
                     'nav2_active': active, 'odom_hz': rate(stamps[r]['odom']), 'scan_hz': rate(stamps[r]['scan']),
-                    'slam': bool(slam_nodes) and i == 0}
+                    'slam': bool(slam_nodes) and i == 0, 'cpu_load': _cpu_load(),
+                    'vslam_lost': vs['lost'] if i == 0 else None, 'vslam_health': vs['health'] if i == 0 else None}
     growing = None if len(known) < 2 else known[-1] > known[0]
     node.destroy_node()
     rclpy.try_shutdown()

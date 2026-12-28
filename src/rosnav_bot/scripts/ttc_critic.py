@@ -48,13 +48,51 @@ def _gaps(traj, tracks):
 
 
 def ttc_cost(traj, tracks, weight=60.0, horizon_s=DT * STEPS):
-    """Zero when every rollout step stays SAFE_GAP clear; otherwise grows as the first violation comes sooner."""
+    """Zero when every rollout step stays SAFE_GAP clear. Otherwise the cost grows as the first violation comes
+    sooner, as the worst penetration gets deeper, and the longer it stays inside the gap, so samples
+    that all violate at step 0 still differ (braking or opening the gap is cheaper than driving on)."""
     if not tracks:
         return np.zeros(len(traj))
-    bad = _gaps(traj, tracks) < SAFE_GAP
-    first = np.where(bad.any(axis=1), bad.argmax(axis=1) * DT, np.inf)
-    urgency = np.clip((horizon_s - first) / horizon_s, 0.0, 1.0)
-    return weight * urgency ** 2 + weight * 4 * (_gaps(traj, tracks) < 0).any(axis=1)
+    g = _gaps(traj, tracks)
+    bad = g < SAFE_GAP
+    any_bad = bad.any(axis=1)
+    first = np.where(any_bad, bad.argmax(axis=1), traj.shape[1])
+    t_first = (first + 1) * DT                      # index k is time (k+1)*DT
+    urgency = np.clip((horizon_s - t_first) / horizon_s, 0.0, 1.0)
+    depth = np.clip(SAFE_GAP - g, 0.0, SAFE_GAP).max(axis=1) / SAFE_GAP         # capped at contact (gap 0) so
+    dwell = np.clip(SAFE_GAP - g, 0.0, SAFE_GAP).mean(axis=1) / SAFE_GAP        # time-averaged penetration: leaving fast < staying
+    soft = weight * (urgency ** 2 + 2.0 * depth + dwell) * any_bad
+    return soft + weight * 4 * (g < 0).any(axis=1)
+
+
+def cp_cost(traj, tracks, weight=60.0, sigma_v=0.1, n_mc=24, stride=2, seed=0, near_gap=0.15):
+    """Collision-probability critic (DRA-MPPI idea, offline stand-in; secondhand description, see HEAD_ON_RESEARCH_NOTES.md).
+
+    For each rollout, sample the mover's velocity n_mc times from N(estimate, sigma_v) per component, predict constant
+    velocity, and take the share of samples that touch (gap < 0) and that come within `near_gap`. Cost =
+    weight * (4 * P(touch) + P(near)). Common random numbers (fixed seed) so rollouts are compared on the same futures.
+    Smooth in the rollout, unlike ttc_cost's first-violation shape: a rollout that only clips the mover in a few samples
+    costs less than one that always hits."""
+    if not tracks:
+        return np.zeros(len(traj))
+    rng = np.random.default_rng(seed)
+    idx = np.arange(stride - 1, traj.shape[1], stride)
+    times = (idx + 1) * DT
+    tr = traj[:, idx]
+    n = len(traj)
+    touch = np.zeros((n, n_mc), bool)
+    near = np.zeros((n, n_mc), bool)
+    for (mx, my, vx, vy) in tracks:
+        dv = rng.normal(0.0, sigma_v, (n_mc, 2))
+        px = mx + (vx + dv[:, 0])[:, None] * times[None, :]          # (n_mc, T')
+        py = my + (vy + dv[:, 1])[:, None] * times[None, :]
+        for (bx, by) in FOOT_CIRCLES:
+            cx = tr[:, :, 0] + bx * np.cos(tr[:, :, 2]) - by * np.sin(tr[:, :, 2])      # (n, T')
+            cy = tr[:, :, 1] + bx * np.sin(tr[:, :, 2]) + by * np.cos(tr[:, :, 2])
+            gap = np.hypot(cx[:, None, :] - px[None], cy[:, None, :] - py[None]) - FOOT_R - core.MOVER_RADIUS
+            touch |= (gap < 0).any(axis=2)
+            near |= (gap < near_gap).any(axis=2)
+    return weight * (4.0 * touch.mean(axis=1) + near.mean(axis=1))
 
 
 def shadow_points(track, horizon=1.5, steps=3, min_speed=0.05):
@@ -74,8 +112,8 @@ def shadow_cost(traj, tracks, weight=30.0, radius=0.35):
     hit = np.zeros(traj.shape[:2], bool)
     for (px, py) in pts:
         for (bx, by) in FOOT_CIRCLES:
-            cx = traj[:, :, 0] + bx * np.cos(traj[:, :, 2])
-            cy = traj[:, :, 1] + bx * np.sin(traj[:, :, 2])
+            cx = traj[:, :, 0] + bx * np.cos(traj[:, :, 2]) - by * np.sin(traj[:, :, 2])
+            cy = traj[:, :, 1] + bx * np.sin(traj[:, :, 2]) + by * np.cos(traj[:, :, 2])
             hit |= np.hypot(cx - px, cy - py) < radius + FOOT_R
     return weight * hit.sum(axis=1) / traj.shape[1]
 
@@ -84,10 +122,11 @@ class Controller:
     """MPPI-lite: one noisy iteration around a warm-started nominal sequence."""
 
     def __init__(self, arm, seed, goal, weight=1.0):
-        if arm not in ('none', 'shadow', 'ttc', 'stop', 'vo'):
+        if arm not in ('none', 'shadow', 'ttc', 'cp', 'stop', 'vo'):
             raise ValueError(arm)
         self.arm, self.goal, self.weight = arm, goal, weight
         self.half_width = None          # corridor half width in m; None = open room
+        self.extra_cost = None          # optional callable(traj (N,T,3)) -> (N,) added to every rollout's cost (static obstacles)
         self.rng = np.random.default_rng(seed)
         self.nom = np.zeros((STEPS, 2))
         if arm == 'vo':
@@ -134,8 +173,12 @@ class Controller:
             return self._reactive(state, tracks, tr, u)
         cost = 4.0 * np.hypot(end[:, 0] - self.goal[0], end[:, 1] - self.goal[1]) + 1.5 * np.abs(tr[:, :, 1]).mean(axis=1)
         cost = cost + 1e3 * self._wall(tr)
+        if self.extra_cost is not None:
+            cost = cost + self.extra_cost(tr)
         if self.arm == 'ttc':
             cost = cost + self.weight * ttc_cost(tr, tracks)
+        elif self.arm == 'cp':
+            cost = cost + self.weight * cp_cost(tr, tracks)
         elif self.arm == 'shadow':
             cost = cost + self.weight * shadow_cost(tr, tracks)
         w = np.exp(-(cost - cost.min()) / lam)

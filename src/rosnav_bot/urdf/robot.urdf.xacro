@@ -18,6 +18,10 @@
         <xacro:include filename="gps.xacro" />
     </xacro:if>
 
+    <xacro:if value="${'$(optenv ROSNAV_CONTACTS 0)' == '1'}">
+        <xacro:include filename="contact.xacro" />
+    </xacro:if>
+
     <xacro:arg name="enable_camera" default="false"/>
     <xacro:arg name="enable_rgbd" default="false"/>
     <!-- RGBD replaces RGB so YOLO/ArUco and VSLAM share one camera_link. -->

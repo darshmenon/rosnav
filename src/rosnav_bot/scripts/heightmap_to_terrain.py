@@ -98,7 +98,8 @@ def main():
           f'>{a.max_deg:.0f} deg: {100 * (slope > a.max_deg).mean():.2f}%  >{a.block_deg:.0f} deg: {100 * (slope > a.block_deg).mean():.2f}%')
     sx0, sy0 = 40.0, 0.0
     c, r = int((sx0 - xs[0]) / a.res), int((sy0 - ys[0]) / a.res)
-    print(f'spawn (40,0): z={z[r, c]:.2f} m slope={slope[r, c]:.1f} deg')
+    if 0 <= r < z.shape[0] and 0 <= c < z.shape[1]:
+        print(f'spawn (40,0): z={z[r, c]:.2f} m slope={slope[r, c]:.1f} deg')
 
 
 if __name__ == '__main__':

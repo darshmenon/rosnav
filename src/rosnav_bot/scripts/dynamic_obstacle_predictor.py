@@ -22,6 +22,8 @@ No new Nav2 plugin, no new C++ build target — this node is the mask
 """
 import json
 import math
+import os
+import sys
 
 import rclpy
 from nav_msgs.msg import OccupancyGrid
@@ -29,6 +31,9 @@ from rclpy.node import Node
 from rclpy.qos import (DurabilityPolicy, HistoryPolicy, QoSProfile,
                         ReliabilityPolicy)
 from std_msgs.msg import String
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import commit_side  # noqa: E402
 
 _MASK_QOS = QoSProfile(
     history=HistoryPolicy.KEEP_LAST,
@@ -52,6 +57,12 @@ class DynamicObstaclePredictor(Node):
         self.declare_parameter('padding', 0.5)
         self.declare_parameter('publish_period', 0.3)
         self.declare_parameter('min_speed_to_predict', 0.05)
+        # commit_side (default off): for a mover walking at the robot, pick a side and close the OTHER side in the
+        # mask so the planner goes round one side instead of finding the lane shut (docs/COMMIT_SIDE_PROPOSAL.md).
+        # Needs map -> robot_frame TF. A hypothesis, not run in Gazebo.
+        self.declare_parameter('commit_side', False)
+        self.declare_parameter('commit_robot_frame', 'base_link')
+        self.declare_parameter('commit_speed', 0.3)
 
         ns = self.get_parameter('robot_ns').value
         pre = f'/{ns}' if ns else ''
@@ -67,6 +78,14 @@ class DynamicObstaclePredictor(Node):
         self._min_speed = float(self.get_parameter('min_speed_to_predict').value)
 
         self._tracks: list[dict] = []
+        self._commit = None
+        if bool(self.get_parameter('commit_side').value):
+            import tf2_ros
+            self._commit = commit_side.CommitSide(speed=float(self.get_parameter('commit_speed').value))
+            self._commit_frame = self.get_parameter('commit_robot_frame').value
+            self._tf_buffer = tf2_ros.Buffer()
+            self._tf_listener = tf2_ros.TransformListener(self._tf_buffer, self)
+            self._last_sides = {}
 
         self.create_subscription(String, state_topic, self._on_state, 10)
         self._pub = self.create_publisher(OccupancyGrid, self._mask_topic, _MASK_QOS)
@@ -86,19 +105,46 @@ class DynamicObstaclePredictor(Node):
             return
         self._tracks = data.get('moving_obstacles', [])
 
+    def _now_s(self) -> float:
+        """Node clock in seconds (sim time when use_sim_time is set), so the 1 s persistence is in sim seconds."""
+        return self.get_clock().now().nanoseconds / 1e9
+
+    def _robot_pose(self):
+        """(x, y, yaw) of the robot in the map frame from TF, or None."""
+        try:
+            tf = self._tf_buffer.lookup_transform(self._map_frame, self._commit_frame, rclpy.time.Time())
+        except Exception:  # noqa: BLE001 - TF not up yet: no commitment this cycle
+            return None
+        q = tf.transform.rotation
+        yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+        return tf.transform.translation.x, tf.transform.translation.y, yaw
+
     def _footprint_centers(self) -> list[tuple[float, float]]:
-        """Current position + velocity-projected shadow points, per track."""
+        """Current position + velocity-projected shadow points, per track (+ the closed side when committed)."""
+        commit = getattr(self, '_commit', None)
+        sides = {}
+        robot = None
+        if commit is not None:
+            robot = self._robot_pose()
+            if robot is not None:
+                sides = commit.update(self._now_s(), robot, self._tracks)
+                if sides != getattr(self, '_last_sides', {}):
+                    self.get_logger().info(f'[commit_side] committed sides {sides} info={commit.commit_info()}')
+                    self._last_sides = dict(sides)
         centers: list[tuple[float, float]] = []
-        for t in self._tracks:
+        for idx, t in enumerate(self._tracks):
             x, y = t['x'], t['y']
             vx, vy = t['vx'], t['vy']
             speed = math.hypot(vx, vy)
-            centers.append((x, y))
-            if speed < self._min_speed:
-                continue
-            for i in range(1, self._steps + 1):
-                dt = self._horizon * i / self._steps
-                centers.append((x + vx * dt, y + vy * dt))
+            own = [(x, y)]
+            if speed >= self._min_speed:
+                for i in range(1, self._steps + 1):
+                    dt = self._horizon * i / self._steps
+                    own.append((x + vx * dt, y + vy * dt))
+            centers.extend(own)
+            side = sides.get(t.get('id', idx))
+            if side:
+                centers.extend(commit_side.closed_side_centers(robot, own, side))
         return centers
 
     def _publish_mask(self):
