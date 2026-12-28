@@ -1,0 +1,20 @@
+%YAML:1.2
+---
+# Camera 0 = rosnav_bot RGB camera (urdf/rgbd_camera.xacro: 640x480, 90 deg
+# hfov, 10 Hz, ideal pinhole, fx=fy=320, cx=320, cy=240).
+# T_imu_cam (same as docker/orb_slam3/params/rosnav_rgbd_imu.yaml Tbc) is
+# t=(0.55,0,0.10), R=Ry(0.0873)Rz(-pi/2)Rx(-pi/2); Kalibr T_cam_imu is its inverse.
+cam0:
+  T_imu_cam:
+    - [ 0.0,     -0.08719,  0.99619, 0.55]
+    - [-1.0,      0.0,      0.0,     0.0]
+    - [ 0.0,     -0.99619, -0.08719, 0.10]
+    - [ 0.0,      0.0,      0.0,     1.0]
+  cam_overlaps: []
+  camera_model: pinhole
+  distortion_coeffs: [0.0, 0.0, 0.0, 0.0]
+  distortion_model: radtan
+  intrinsics: [320.0, 320.0, 320.0, 240.0]
+  resolution: [640, 480]
+  rostopic: /camera/image_raw
+  timeshift_cam_imu: 0.0

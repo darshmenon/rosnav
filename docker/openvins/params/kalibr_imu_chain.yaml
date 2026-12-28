@@ -1,0 +1,36 @@
+%YAML:1.2
+---
+# OpenVINS IMU chain for rosnav_bot (urdf/imu.xacro, bridged as /imu).
+# Noise densities are continuous-time, converted from the per-sample Gazebo
+# sigma as sigma_c = sigma_d * sqrt(rate):  rate = 200 Hz (sqrt = 14.1421)
+#   gyro  noise 1.7e-4 rad/s   -> 2.404e-3
+#   accel noise 2.0e-3 m/s^2   -> 2.828e-2
+#   gyro  bias  2.0e-5         -> 2.828e-4 (random walk)
+#   accel bias  3.0e-3         -> 4.243e-2 (random walk)
+# test_imu_config_consistency.py fails if this drifts from imu.xacro.
+imu0:
+  T_i_b:
+    - [1.0, 0.0, 0.0, 0.0]
+    - [0.0, 1.0, 0.0, 0.0]
+    - [0.0, 0.0, 1.0, 0.0]
+    - [0.0, 0.0, 0.0, 1.0]
+  accelerometer_noise_density: 2.828e-2
+  accelerometer_random_walk: 4.243e-2
+  gyroscope_noise_density: 2.404e-3
+  gyroscope_random_walk: 2.828e-4
+  rostopic: /imu
+  time_offset: 0.0
+  update_rate: 200.0
+  model: calibrated
+  Rg:
+    - [1.0, 0.0, 0.0]
+    - [0.0, 1.0, 0.0]
+    - [0.0, 0.0, 1.0]
+  Ra:
+    - [1.0, 0.0, 0.0]
+    - [0.0, 1.0, 0.0]
+    - [0.0, 0.0, 1.0]
+  Tg:
+    - [0.0, 0.0, 0.0]
+    - [0.0, 0.0, 0.0]
+    - [0.0, 0.0, 0.0]

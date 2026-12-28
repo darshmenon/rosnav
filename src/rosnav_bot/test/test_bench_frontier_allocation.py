@@ -68,6 +68,9 @@ def test_path_cost_picks_the_door_not_the_wall():
 
 
 def test_path_cost_maps_load():
+    maps = b.default_path_maps()
+    if not all(os.path.exists(m[2]) for m in maps):
+        pytest.skip('saved maps are gitignored and absent in a fresh clone')
     rows = b.path_cost_benchmark(3)
     assert [r['map'] for r in rows] == ['cafe', 'maze']
     assert all(r['used'] >= 1 for r in rows)
