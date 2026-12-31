@@ -36,3 +36,14 @@ services:
     image: rosnav_orb_slam3:humble
     stdin_open: true
     tty: true
+
+  # OpenVINS sidecar (see docker/openvins/README.md). GPLv3, run alongside
+  # the sim started with slam_algo:=openvins.
+  openvins:
+    <<: *common
+    build:
+      context: .
+      dockerfile: docker/openvins/Dockerfile
+    image: rosnav_openvins:humble
+    stdin_open: true
+    tty: true
