@@ -61,18 +61,19 @@ from std_msgs.msg import String
 
 
 # ── Pure-Python Hungarian algorithm (O(n³)) ──────────────────────────────────
-# Finds the minimum-cost assignment for an NxM cost matrix (N ≤ M).
-# Returns a list of (row, col) pairs — one per row — giving the optimal match.
+# Finds the minimum-cost assignment for an NxM cost matrix.
+# Returns (row, col) pairs: min(N, M) of them, giving the optimal match.
 
 def _hungarian(cost: list[list[float]]) -> list[tuple[int, int]]:
     n = len(cost)
     m = len(cost[0])
     INF = float('inf')
 
-    # Pad to square if needed
-    if n < m:
-        cost = [row[:] for row in cost] + [[INF] * m] * (m - n)
-    size = len(cost)
+    # Pad to square with zero-cost dummy rows/columns (robots or tasks left
+    # unmatched), so any N x M matrix works.
+    size = max(n, m)
+    cost = [list(row) + [0.0] * (size - m) for row in cost] \
+        + [[0.0] * size for _ in range(size - n)]
 
     u = [0.0] * (size + 1)
     v = [0.0] * (size + 1)
@@ -113,7 +114,7 @@ def _hungarian(cost: list[list[float]]) -> list[tuple[int, int]]:
     for j in range(1, size + 1):
         r = p[j] - 1  # 0-indexed row
         c = j - 1     # 0-indexed col
-        if r < n and c < m and cost[r][c] < INF:
+        if r < n and c < m:
             result.append((r, c))
     return result
 
